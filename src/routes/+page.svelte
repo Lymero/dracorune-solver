@@ -5,6 +5,7 @@
 	import { allocationTotalCost, statPoints } from '#lib/core/character.ts';
 	import { defaultQuery, type SolveQuery, type Target, type TargetStat } from '#lib/core/query.ts';
 	import type { SolveResult } from '#lib/core/solve.ts';
+	import type { ExoOffer } from '#lib/core/exo.ts';
 	import { spellAtLevel, spellsForBreed } from '#lib/core/spells.ts';
 	import { CHARACTERISTICS, STAT_KEYS, type StatKey } from '#lib/core/stats.ts';
 	import type { GameData } from '#lib/core/types.ts';
@@ -62,6 +63,13 @@
 
 	function addTarget(tg: Target) {
 		query.targets = [...query.targets, tg];
+	}
+
+	function addExo(ex: ExoOffer) {
+		const list = query.exos ?? [];
+		const same = list.find((e) => e.stat === ex.stat && e.value === ex.value);
+		if (same) same.count += ex.count;
+		else query.exos = [...list, ex];
 	}
 
 	async function solve() {
@@ -191,6 +199,31 @@
 				{/each}
 				<button type="button" class="link" onclick={() => addTarget({ stat: 'vitality', op: '>=', value: 3000 })}>+ {t.addConstraint}</button>
 				{#if query.targets.length}<small class="muted">Dernière colonne : {t.importance} si tout n’est pas atteignable.</small>{/if}
+			</fieldset>
+
+			<fieldset>
+				<legend>{t.exos}</legend>
+				<p class="help">{t.exosHelp}</p>
+				<div class="presets">
+					<button type="button" onclick={() => addExo({ stat: 'ap', value: 1, count: 1 })}>+1 PA</button>
+					<button type="button" onclick={() => addExo({ stat: 'mp', value: 1, count: 1 })}>+1 PM</button>
+					<button type="button" onclick={() => addExo({ stat: 'range', value: 1, count: 1 })}>+1 PO</button>
+					<button type="button" onclick={() => addExo({ stat: 'crit', value: 4, count: 1 })}>+4 % crit.</button>
+				</div>
+				{#each query.exos ?? [] as ex, i (i)}
+					<div class="target">
+						<select bind:value={ex.stat} aria-label="Caractéristique">
+							{#each STAT_KEYS as k (k)}
+								<option value={k}>{statLabels[k]}</option>
+							{/each}
+						</select>
+						<input type="number" bind:value={ex.value} aria-label="Valeur" class="num" />
+						<span class="muted">×</span>
+						<input type="number" min="1" max="15" bind:value={ex.count} title={t.exoCount} aria-label={t.exoCount} class="num small-num" />
+						<button type="button" class="icon" aria-label="Supprimer" onclick={() => (query.exos = (query.exos ?? []).filter((_, j) => j !== i))}>×</button>
+					</div>
+				{/each}
+				<button type="button" class="link" onclick={() => addExo({ stat: 'vitality', value: 100, count: 1 })}>+ {t.addExo}</button>
 			</fieldset>
 
 			<fieldset>

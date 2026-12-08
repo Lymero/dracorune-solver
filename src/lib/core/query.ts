@@ -2,6 +2,7 @@ import type { CharacterBase } from './character';
 import type { RangeKind } from './damage';
 import { ELEMENT_RES_PCT, ELEMENT_RES_FIXED, ELEMENTS, type StatKey, type StatVec } from './stats';
 import type { RollMode } from './types';
+import type { ExoOffer } from './exo';
 
 export type TargetOp = '>=' | '<=' | '=';
 /** Pseudo-stats expanded into one target per element. */
@@ -39,6 +40,8 @@ export interface SolveQuery {
 	 * always considered.
 	 */
 	minSetItemLevel?: number;
+	/** Exos/overs the player can make; the solver places them (one per item). */
+	exos?: ExoOffer[];
 	/** Total time budget in seconds (the best build found so far is returned when it runs out). */
 	timeLimit?: number;
 }
@@ -87,6 +90,7 @@ export function defaultQuery(): SolveQuery {
 		lockedItems: [],
 		excludedItems: [],
 		alternatives: 2,
+		exos: [],
 		timeLimit: 20
 	};
 }

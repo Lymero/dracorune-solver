@@ -130,6 +130,12 @@ export const fr = {
 	timeLimit: 'Temps max (s)',
 	lockedItems: 'Objets imposés',
 	excludedItems: 'Objets exclus',
+	exos: 'Exos et overs disponibles',
+	exosHelp:
+		'Les exos/overs que vous pouvez faire : le solveur choisit sur quel objet poser chacun (un par objet ; PA, PM, PO et invocations seulement sur un objet qui n’a pas déjà cette ligne ; jamais sur Dofus, familiers, montures ni boucliers). Utilisés seulement s’ils servent une contrainte ou l’objectif.',
+	addExo: 'Ajouter un exo / over',
+	exoCount: 'Nombre',
+	exoTag: 'Exo à faire',
 	searchItem: 'Chercher un objet…',
 	solve: 'Optimiser',
 	solving: 'Calcul…',

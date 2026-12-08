@@ -17,6 +17,7 @@ import { checkDnf } from './conditions';
 import { critChance, evalLinear, expectedDamageLinear } from './damage';
 import { evaluateBuild, type BuildEvaluation } from './evaluate';
 import type { LpRun, LpRunner } from './highsRunner';
+import { assignExos } from './exo';
 import { buildModel, type BuiltModel, type ModelOptions, type TaylorPoint } from './model';
 import { prepare, type CritLevel, type Prepared } from './prepare';
 import type { SolveQuery } from './query';
@@ -70,7 +71,9 @@ function extract(r: LpRun, model: BuiltModel, prep: Prepared): Picked {
 		const v = Math.round(r.values.get(name) ?? 0);
 		if (v > 0) allocation[char] = (allocation[char] ?? 0) + v;
 	}
-	return { variants, allocation, counts };
+	const exos = model.exoVars.map((e) => e.offer);
+	const exoCounts = model.exoVars.map((e) => Math.round(r.values.get(e.name) ?? 0));
+	return { variants: exoCounts.some((n) => n > 0) ? assignExos(variants, exos, exoCounts) : variants, allocation, counts };
 }
 
 const signature = (p: Picked) =>
@@ -259,7 +262,21 @@ export async function solveQuery(
 	let seed: Evaluated | undefined;
 	{
 		const m = buildModel(prepFast, query, { levels: first, taylor: zeroTaylor, mode: 'hard', ...fast });
-		const r = await run(m, undefined, budget / 3, listenFast(m));
+		let r: LpRun | undefined;
+		if (m.exoVars.length) {
+			// Exos make the first solution much slower to find: get one without them, then let the
+			// model with exos start from it (it is valid there too, with no exo used).
+			const m0 = buildModel(prepFast, { ...query, exos: [] }, { levels: first, taylor: zeroTaylor, mode: 'hard', ...fast });
+			const r0 = await run(m0, undefined, budget / 3, listenFast(m0));
+			if (r0.status === 'none') r = r0; // out of time: go straight to the closest match
+			if (ok(r0)) {
+				const s0 = evaluate(extract(r0, m0, prepFast));
+				offer(s0);
+				r = await run(m, startFor(s0, m, prepFast), budget / 4, listenFast(m));
+				if (!ok(r)) r = r0;
+			}
+		}
+		if (!r || r.status === 'infeasible') r = await run(m, undefined, budget / 3, listenFast(m));
 		if (ok(r)) {
 			seed = evaluate(extract(r, m, prepFast));
 			offer(seed);
@@ -277,7 +294,10 @@ export async function solveQuery(
 			const rp = await run(mp, fastSeed ? startFor(fastSeed, mp, prep) : undefined, budget / 3, listen(mp));
 			seed = ok(rp) ? evaluate(extract(rp, mp, prep)) : fastSeed;
 			if (!seed) {
-				return { status: 'infeasible', builds: [], info: info(), message: 'Aucun stuff possible (objets imposés incompatibles ?).' };
+				const message = timeLimited
+					? 'Aucun stuff trouvé dans le temps imparti : augmentez le temps max.'
+					: 'Aucun stuff possible (objets imposés incompatibles ?).';
+				return { status: 'infeasible', builds: [], info: info(), message };
 			}
 			// Same penalty as the model, computed exactly (a killed solve has no objective value).
 			const total = seed.evaluation.total;

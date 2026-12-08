@@ -87,6 +87,9 @@
 					{#if runeText(v)}
 						<div class="rune">🐉 {runeText(v)}</div>
 					{/if}
+					{#if v.exo}
+						<div class="rune exo">✨ {t.exoTag} : {fmtSigned(v.exo.value)} {statLabels[v.exo.stat]}</div>
+					{/if}
 					<div class="item-stats">
 						{#each statList(v.stats) as [k, val] (k)}
 							<span class:neg={val < 0}>{fmtSigned(val)} {statLabels[k]}</span>

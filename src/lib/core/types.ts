@@ -115,5 +115,7 @@ export interface ItemVariant {
 	item: Item;
 	key: string; // unique key "itemId" or "itemId:rune:from:to"
 	rune?: RuneApplication;
+	/** Exo/over placed on this item by the solver. */
+	exo?: { stat: StatKey; value: number };
 	stats: StatVec;
 }

@@ -99,6 +99,16 @@ From the 3.8 patch notes, including the 2 December clarifications:
 Two points the patch notes don't settle, made explicit in `src/lib/core/dracorune.ts`: Ébène
 rounds down, and it counts Neutral damage as elemental damage.
 
+### Exos and overs
+
+In "Exos et overs disponibles" you list the exos/overs you can make (`+1 PA ×2`, `+1 PO`,
+`+4 % Critique`, …). The solver decides which items get them, one per item: PA, PM, PO and
+summons only on an item that has no line of that stat, never on Dofus, trophies, pets, mounts or
+shields. In the model, one integer per exo kind counts how many are used, and for every subset of
+kinds the exos used are at most the worn items that can take one of them (Hall's condition), so a
+placement always exists; it is computed afterwards by bipartite matching. An exo only counts if
+its stat is in a constraint or the objective.
+
 ### Time budget
 
 "Temps max" is the budget for the whole search (20 s by default). The search runs in steps:
@@ -122,6 +132,9 @@ but not proven optimal: the page says so, and a bigger budget usually finds bett
 - To keep the model small, variants that are worse on every stat that matters are removed before
   solving. Conditions of other items (`CA>300`, …) are not taken into account there, except PA/PM,
   so in rare cases a variant that would only have helped meet another item's condition is removed.
+- Exos make the model harder: on big stat-target queries, give the search more time (e.g. 60 s)
+  to see them used. An item that would only be worth wearing because it can take an exo may be
+  removed before solving.
 - Dracorunes are never applied to Dofus, trophies, prysmaradites, pets, mounts or shields.
 - Items no player can use (game-master items, items reserved to one named character) are left out
   of the data.

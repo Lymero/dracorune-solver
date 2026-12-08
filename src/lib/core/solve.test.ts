@@ -5,6 +5,7 @@
 import highsLoader from 'highs';
 import { describe, expect, it } from 'vitest';
 import { dracoruneVariants } from './dracorune';
+import { assignExos, exoEligible, normalizeExos, type ExoOffer } from './exo';
 import { evaluateBuild } from './evaluate';
 import { maxCopies, resolveItemStats } from './items';
 import { defaultQuery, type SolveQuery } from './query';
@@ -53,6 +54,25 @@ function slotOptions(vs: ItemVariant[], slot: SlotKind): ItemVariant[][] {
 	});
 }
 
+/** Every way to place the exos (each unit on a distinct eligible item, or not at all). */
+function exoPlacements(build: ItemVariant[], exos: ExoOffer[]): ItemVariant[][] {
+	const units = exos.flatMap((e) => Array.from({ length: e.count }, () => e));
+	const out: ItemVariant[][] = [];
+	const rec = (u: number, cur: ItemVariant[]) => {
+		if (u === units.length) return void out.push(cur);
+		rec(u + 1, cur);
+		const e = units[u];
+		cur.forEach((v, i) => {
+			if (v.exo || !exoEligible(v.item, e.stat)) return;
+			const next = [...cur];
+			next[i] = { ...v, exo: { stat: e.stat, value: e.value }, stats: { ...v.stats, [e.stat]: (v.stats[e.stat] ?? 0) + e.value } };
+			rec(u + 1, next);
+		});
+	};
+	rec(0, build);
+	return out;
+}
+
 function bruteForce(query: SolveQuery) {
 	const vs = allVariants(query.allowDracorunes);
 	const slots = [...new Set(vs.map((v) => v.item.slot))];
@@ -64,6 +84,13 @@ function bruteForce(query: SolveQuery) {
 	let bestAp = -Infinity;
 	const rec = (i: number, cur: ItemVariant[]) => {
 		if (i === options.length) {
+			for (const build of exoPlacements(cur, normalizeExos(query.exos))) leaf(build);
+			return;
+		}
+		for (const o of options[i]) rec(i + 1, [...cur, ...o]);
+	};
+	const leaf = (cur: ItemVariant[]) => {
+		{
 			const ev = evaluateBuild(cur, sets, query.character, query.character.allocation, query.targets, spell, query.range);
 			if (ev.unmetConditions.length) return;
 			bestAp = Math.max(bestAp, ev.total.ap ?? 0);
@@ -72,9 +99,7 @@ function bruteForce(query: SolveQuery) {
 			for (const [k, w] of Object.entries(query.weights)) s += (w ?? 0) * (ev.total[k as StatKey] ?? 0);
 			if (ev.damage) s += (query.damageWeight ?? 1) * ev.damage.expected;
 			best = Math.max(best, s);
-			return;
 		}
-		for (const o of options[i]) rec(i + 1, [...cur, ...o]);
 	};
 	rec(0, []);
 	return { best, bestAp };
@@ -177,5 +202,50 @@ describe('characteristic allocation', () => {
 		const res = await solveQuery(fixtureData, q, getHighs);
 		expect(res.builds[0].allocation.agility).toBe(398);
 		expect(res.builds[0].evaluation.pointsUsed).toBeLessThanOrEqual(995);
+	});
+});
+
+describe('exos and overs', () => {
+	it('only on items without a line of that stat, never on Dofus', () => {
+		const [amuAp, , , , , ringAp, bootsMp] = fixtureData.items;
+		expect(exoEligible(amuAp, 'ap')).toBe(false);
+		expect(exoEligible(amuAp, 'mp')).toBe(true);
+		expect(exoEligible(ringAp, 'crit')).toBe(true);
+		expect(exoEligible(bootsMp, 'mp')).toBe(false);
+		expect(exoEligible(fixtureData.items.find((i) => i.slot === 'dofus')!, 'range')).toBe(false);
+	});
+
+	it('assigns one exo per item by matching', () => {
+		const vs = allVariants(false).filter((v) => [1, 10, 20].includes(v.item.id));
+		// amulet 1 has PA and boots 20 have PM: the PA exo must go on the boots or the ring,
+		// the PM exo on the amulet or the ring.
+		const out = assignExos(vs, [{ stat: 'ap', value: 1, count: 1 }, { stat: 'mp', value: 1, count: 2 }], [1, 2]);
+		expect(out.filter((v) => v.exo).length).toBe(3);
+		for (const v of out) if (v.exo) expect(exoEligible(v.item, v.exo.stat)).toBe(true);
+	});
+
+	it('solver places exos optimally (vs brute force)', async () => {
+		const q = baseQuery({
+			allowDracorunes: false,
+			weights: { agility: 1, airDamage: 5 },
+			targets: [
+				{ stat: 'ap', op: '>=', value: 10 },
+				{ stat: 'mp', op: '>=', value: 6 }
+			],
+			exos: [
+				{ stat: 'ap', value: 1, count: 1 },
+				{ stat: 'mp', value: 1, count: 1 },
+				{ stat: 'agility', value: 20, count: 1 }
+			]
+		});
+		const res = await solveQuery(fixtureData, q, getHighs);
+		const bf = bruteForce(q);
+		expect(bf.best).toBeGreaterThan(-Infinity);
+		expect(res.status).toBe('optimal');
+		expect(res.builds[0].score).toBeCloseTo(bf.best, 6);
+		const placed = res.builds[0].variants.filter((v) => v.exo);
+		for (const v of placed) expect(exoEligible(v.item, v.exo!.stat)).toBe(true);
+		// at most what was offered (two copies of the same ring are two items, each may get one)
+		for (const e of q.exos!) expect(placed.filter((v) => v.exo!.stat === e.stat).length).toBeLessThanOrEqual(e.count);
 	});
 });

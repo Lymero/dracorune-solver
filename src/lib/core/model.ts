@@ -14,6 +14,7 @@
  * orchestrator iterates; final builds are always re-evaluated with the exact formula.
  */
 import { COST_TIERS, nakedStats, statPoints, valueForPoints } from './character';
+import { exoEligible, normalizeExos, type ExoOffer } from './exo';
 import { expectedDamageLinear, type LinearExpr } from './damage';
 import { LpBuilder, type Term } from './lp';
 import type { CritLevel, Prepared } from './prepare';
@@ -58,6 +59,8 @@ export interface BuiltModel {
 	condVars: Array<{ itemId: number; clauses: string[] }>;
 	damageExpr?: LinearExpr;
 	objectiveConstant: number;
+	/** Exo kinds in the model, with the integer variable counting how many are used. */
+	exoVars: Array<{ name: string; offer: ExoOffer }>;
 }
 
 const statVar = (k: StatKey) => `s_${k}`;
@@ -106,6 +109,11 @@ function statBounds(prep: Prepared, query: SolveQuery, stats: StatKey[]) {
 			hi += shi;
 			lo += slo;
 		}
+		for (const e of normalizeExos(query.exos)) {
+			if (e.stat !== k) continue;
+			if (e.value > 0) hi += e.value * e.count;
+			else lo += e.value * e.count;
+		}
 		ub[k] = hi;
 		lb[k] = lo;
 	}
@@ -144,6 +152,27 @@ export function buildModel(prep: Prepared, query: SolveQuery, opts: ModelOptions
 			statTerms.get(k as StatKey)!.push([-v, `x${i}`]);
 		}
 	});
+
+	// --- exos/overs: e_j = how many of kind j are used. One per item, eligible items only:
+	// by Hall's theorem a placement exists iff, for every subset J of kinds, the exos of J are
+	// at most the worn items eligible for some kind of J.
+	const exoVars: BuiltModel['exoVars'] = [];
+	normalizeExos(query.exos)
+		.filter((e) => statSet.has(e.stat))
+		.forEach((offer) => {
+			const name = `e${exoVars.length}`;
+			lp.addVar(name, 'integer', 0, offer.count);
+			statTerms.get(offer.stat)!.push([-offer.value, name]);
+			exoVars.push({ name, offer });
+		});
+	for (let mask = 1; mask < 1 << exoVars.length; mask++) {
+		const kinds = exoVars.filter((_, j) => mask & (1 << j));
+		const terms: Term[] = kinds.map((k) => [1, k.name] as Term);
+		prep.candidates.forEach((c, i) => {
+			if (kinds.some((k) => exoEligible(c.variant.item, k.offer.stat))) terms.push([-1, `x${i}`]);
+		});
+		lp.addConstraint(terms, '<=', 0, 'exo');
+	}
 
 	// --- characteristic points
 	const allocVars: BuiltModel['allocVars'] = [];
@@ -424,6 +453,7 @@ export function buildModel(prep: Prepared, query: SolveQuery, opts: ModelOptions
 		setVars,
 		condVars,
 		damageExpr,
-		objectiveConstant: lp.objectiveConstant
+		objectiveConstant: lp.objectiveConstant,
+		exoVars
 	};
 }
