@@ -65,8 +65,10 @@ describe('normalizeSet', () => {
 			},
 			ops
 		)!;
+		// effects[0] is for 1 item, effects[1] for 2 items: no bonus with a single item
 		expect(s.bonuses).toHaveLength(4);
-		expect(s.bonuses[1]).toEqual({ vitality: 300, range: 1 });
+		expect(s.bonuses[1]).toEqual({});
+		expect(s.bonuses[2]).toEqual({ vitality: 300, range: 1 });
 		expect(s.bonuses[3]).toEqual({ vitality: 300, range: 1 });
 	});
 

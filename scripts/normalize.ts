@@ -160,7 +160,9 @@ export function normalizeItem(
 
 export function normalizeSet(raw: RawItemSet, ops: EffectOperators): ItemSet | null {
 	if (raw.isCosmetic) return null;
-	const bonuses: StatVec[] = raw.effects.map((list) => {
+	// DofusDB: effects[i] is the bonus for i + 1 items worn (effects[0], for one item, is always
+	// empty). Ours: bonuses[k] is the bonus for k items, so bonuses[0] = {} comes first.
+	const perCount: StatVec[] = raw.effects.map((list) => {
 		const v: StatVec = {};
 		for (const e of list ?? []) {
 			const stat = CHARACTERISTIC_TO_STAT[e.characteristic];
@@ -170,6 +172,7 @@ export function normalizeSet(raw: RawItemSet, ops: EffectOperators): ItemSet | n
 		}
 		return v;
 	});
+	const bonuses: StatVec[] = [{}, ...perCount];
 	const items = raw.items.map((i) => (typeof i === 'number' ? i : i.id));
 	// bonuses[k] must exist for k = 0..items.length
 	while (bonuses.length < items.length + 1) bonuses.push(bonuses[bonuses.length - 1] ?? {});
