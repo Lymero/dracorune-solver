@@ -119,6 +119,7 @@ describe('game-master items', () => {
 		expect(isGameMasterItem({ name: { en: 'Seal' }, criterions: 'PX=3|PX=5|PX=2' })).toBe(true);
 		expect(isGameMasterItem({ name: { en: 'Hat' }, criterions: '(Sc=994&SG=03&Sd<9)|PX=A' })).toBe(false);
 		expect(isGameMasterItem({ name: { en: 'Jiva Necklace' }, criterions: 'PN~Silaisie&BI=1' })).toBe(true);
+		expect(isGameMasterItem({ name: { en: 'Ankarton Gelano' }, criterions: 'OS=505' })).toBe(true);
 		expect(isGameMasterItem({ name: { en: 'Gelano' }, criterions: 'CA>200' })).toBe(false);
 	});
 });

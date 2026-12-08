@@ -127,7 +127,8 @@ export function isGameMasterItem(raw: { name?: { en?: string }; criterions?: str
 		const alts = raw.criterions.split('|');
 		if (alts.every((a) => /(^|[&(])(PX[=~]|PN[=~]|Pm=)/.test(a))) return true;
 	}
-	return /\(GMs?( Only)?\)|^GM |\bGM$/i.test(raw.name?.en ?? '');
+	if (raw.criterions && /(^|[&|(])OS[=~]/.test(raw.criterions)) return true; // Ankarton card-game items
+	return /\(GMs?( Only)?\)|^GM |\bGM$|Ankarton/i.test(raw.name?.en ?? '');
 }
 
 export function normalizeItem(
