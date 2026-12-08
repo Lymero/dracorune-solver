@@ -144,7 +144,8 @@ but not proven optimal: the page says so, and a bigger budget usually finds bett
 - Exos make the model harder: on big stat-target queries, give the search more time (e.g. 60 s)
   to see them used. An item that would only be worth wearing because it can take an exo may be
   removed before solving.
-- Dracorunes are never applied to Dofus, trophies, prysmaradites, pets, mounts or shields.
+- Dracorunes are never applied to Dofus, trophies, prysmaradites, pets or mounts. Shields can
+  receive one, since they are smithmagicked with Façomage.
 - Items no player can use (game-master items, items reserved to one named character) are left out
   of the data.
 - Tests and scripts run HiGHS in-process (Node), where an overrunning solve can't be stopped: a

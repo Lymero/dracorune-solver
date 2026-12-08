@@ -141,10 +141,10 @@ export function applyEbene(stats: StatVec): StatVec | null {
 
 /**
  * Dracorunes are applied in smithmagic workshops, so only items that have a smithmagic job can
- * receive one: no Dofus/trophies/prysmaradites, pets/mounts or shields.
+ * receive one: no Dofus/trophies/prysmaradites or pets/mounts. Shields can (Façomage).
  */
 export function canDraconize(item: Item): boolean {
-	return item.slot !== 'dofus' && item.slot !== 'pet' && item.slot !== 'shield';
+	return item.slot !== 'dofus' && item.slot !== 'pet';
 }
 
 export interface VariantFilter {

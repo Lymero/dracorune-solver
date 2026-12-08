@@ -123,8 +123,13 @@ describe('variant generation', () => {
 	it('only applies to items with a smithmagic job', () => {
 		expect(dracoruneVariants(item(1, 'dofus', []), { strength: 50 })).toEqual([]);
 		expect(dracoruneVariants(item(1, 'pet', []), { strength: 50 })).toEqual([]);
-		expect(dracoruneVariants(item(1, 'shield', []), { strength: 50 })).toEqual([]);
 		expect(dracoruneVariants(item(1, 'hat', []), { strength: 50 }).length).toBeGreaterThan(0);
+	});
+
+	it('applies to shields (Façomage): Quatre-feuilles 80 Chance -> 56 Puissance with Ébène', () => {
+		const ebene = dracoruneVariants(item(1, 'shield', []), { chance: 80 }).find((v) => v.rune?.rune === 'ebene');
+		expect(ebene?.stats.chance ?? 0).toBe(0);
+		expect(ebene?.stats.power).toBe(56);
 	});
 
 	it('filters targets', () => {
