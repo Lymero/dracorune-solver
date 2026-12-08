@@ -6,6 +6,7 @@
 	import { defaultQuery, type SolveQuery, type Target, type TargetStat } from '#lib/core/query.ts';
 	import type { SolveResult } from '#lib/core/solve.ts';
 	import type { ExoOffer } from '#lib/core/exo.ts';
+	import { buildToText } from '#lib/exportText.ts';
 	import { spellAtLevel, spellsForBreed } from '#lib/core/spells.ts';
 	import { CHARACTERISTICS, STAT_KEYS, type StatKey } from '#lib/core/stats.ts';
 	import type { GameData } from '#lib/core/types.ts';
@@ -103,6 +104,17 @@
 
 	function cancel() {
 		cancelSolve();
+	}
+
+	let exported = $state(false);
+	async function exportBuild() {
+		const b = result?.builds[active];
+		if (!b) return;
+		const breed = data?.breeds.find((x) => x.id === query.character.breedId);
+		const link = `${location.origin}${location.pathname}#q=${encodeQuery($state.snapshot(query))}`;
+		await navigator.clipboard?.writeText(buildToText(b, { title: t.exportTitle(tr(breed?.name), query.character.level), link }));
+		exported = true;
+		setTimeout(() => (exported = false), 1500);
 	}
 
 	async function share() {
@@ -365,6 +377,10 @@
 					</div>
 				{/if}
 				{#if result.builds[active]}
+					<div class="export">
+						<button type="button" onclick={exportBuild}>{exported ? t.exportCopied : t.exportDofusbook}</button>
+						<small class="muted">{t.exportHelp}</small>
+					</div>
 					<BuildView build={result.builds[active]} />
 				{/if}
 			{/if}
@@ -561,6 +577,12 @@
 		padding: 12px;
 		border-radius: 8px;
 		background: color-mix(in srgb, var(--ko) 20%, transparent);
+	}
+	.export {
+		display: flex;
+		gap: 0.75rem;
+		align-items: center;
+		margin: 0.5rem 0 0.75rem;
 	}
 	.results h2 {
 		margin-top: 0;
