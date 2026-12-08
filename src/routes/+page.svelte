@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import BuildView from '#lib/components/BuildView.svelte';
+	import ResultsPanel from '#lib/components/ResultsPanel.svelte';
 	import ItemPicker from '#lib/components/ItemPicker.svelte';
 	import { allocationTotalCost, statPoints } from '#lib/core/character.ts';
-	import { defaultQuery, type SolveQuery, type Target, type TargetStat } from '#lib/core/query.ts';
+	import { defaultQuery, sanitizeQuery, type SolveQuery, type Target, type TargetStat } from '#lib/core/query.ts';
 	import type { SolveResult } from '#lib/core/solve.ts';
 	import type { ExoOffer } from '#lib/core/exo.ts';
 	import { buildToText } from '#lib/exportText.ts';
@@ -23,8 +23,9 @@
 	let progress = $state('');
 	let result = $state<SolveResult | null>(null);
 	let solveError = $state('');
-	let active = $state(0);
 	let copied = $state(false);
+	let stopped = $state(false);
+	let elapsedMs = $state(0);
 
 	const targetStats: Array<{ value: TargetStat; label: string }> = [
 		{ value: 'resPctAll', label: 'Rés. % (tous éléments)' },
@@ -53,12 +54,7 @@
 	onMount(() => {
 		const m = /[#&]q=([^&]+)/.exec(location.hash);
 		const fromUrl = m ? decodeQuery(m[1]) : null;
-		if (fromUrl) {
-			// old links: one spell in spellId
-			if (!fromUrl.combo?.length && fromUrl.spellId !== undefined) fromUrl.combo = [{ spellId: fromUrl.spellId, casts: 1 }];
-			fromUrl.spellId = undefined;
-			query = fromUrl;
-		}
+		if (fromUrl) query = fromUrl; // already sanitized (old links included)
 		weightRows = Object.entries(query.weights).map(([stat, value]) => ({ stat: stat as StatKey, value: value ?? 0 }));
 		loadGameData()
 			.then((d) => (data = d))
@@ -82,39 +78,53 @@
 		else query.exos = [...list, ex];
 	}
 
+	// Spells of another class (after a class change) can't be cast: drop them right away.
+	$effect(() => {
+		const ids = new Set(spells.map((s) => s.id));
+		if (data && (query.combo ?? []).some((e) => !ids.has(e.spellId)))
+			query.combo = (query.combo ?? []).filter((e) => ids.has(e.spellId));
+	});
+
+	const noObjective = $derived(!hasCombo && !weightRows.some((w) => Number(w.value)));
+
 	async function solve() {
-		if (!data) return;
+		if (!data || solving) return;
 		syncWeights();
-		// spells of another class (after changing class) are dropped
-		query.combo = (query.combo ?? []).filter((e) => e.casts > 0 && spells.some((s) => s.id === e.spellId));
-		query.spellId = undefined;
+		query = sanitizeQuery($state.snapshot(query));
 		history.replaceState(null, '', `#q=${encodeQuery($state.snapshot(query))}`);
 		solving = true;
+		stopped = false;
 		solveError = '';
 		progress = '';
+		result = null;
+		const t0 = Date.now();
+		elapsedMs = 0;
+		const tick = setInterval(() => (elapsedMs = Date.now() - t0), 250);
 		try {
-			result = await runSolve($state.snapshot(query), (m) => (progress = m));
-			active = 0;
+			result = await runSolve(
+				$state.snapshot(query),
+				(m) => (progress = m),
+				(snapshot) => (result = snapshot)
+			);
 		} catch (e) {
 			solveError = e instanceof Error ? e.message : String(e);
 		} finally {
+			clearInterval(tick);
 			solving = false;
 		}
 	}
 
-	function cancel() {
+	function stop() {
+		stopped = true;
 		cancelSolve();
 	}
 
-	let exported = $state(false);
-	async function exportBuild() {
-		const b = result?.builds[active];
+	async function exportBuild(index: number) {
+		const b = result?.builds[index];
 		if (!b) return;
 		const breed = data?.breeds.find((x) => x.id === query.character.breedId);
 		const link = `${location.origin}${location.pathname}#q=${encodeQuery($state.snapshot(query))}`;
 		await navigator.clipboard?.writeText(buildToText(b, { title: t.exportTitle(tr(breed?.name), query.character.level), link }));
-		exported = true;
-		setTimeout(() => (exported = false), 1500);
 	}
 
 	async function share() {
@@ -127,9 +137,11 @@
 	}
 
 	function reset() {
+		if (solving) stop();
 		query = defaultQuery();
 		weightRows = [];
 		result = null;
+		solveError = '';
 		history.replaceState(null, '', location.pathname);
 	}
 </script>
@@ -203,6 +215,15 @@
 					<button type="button" onclick={() => addTarget({ stat: 'resPctAll', op: '>=', value: 30 })}>30 % rés. partout</button>
 					<button type="button" onclick={() => addTarget({ stat: 'range', op: '>=', value: 6 })}>6 PO</button>
 				</div>
+				{#if query.targets.length}
+					<div class="target head" aria-hidden="true">
+						<span class="grow">{t.colStat}</span>
+						<span class="op"></span>
+						<span class="num">{t.colValue}</span>
+						<span class="num small-num" title={t.importanceHelp}>{t.importance} ⓘ</span>
+						<span class="icon-space"></span>
+					</div>
+				{/if}
 				{#each query.targets as tg, i (i)}
 					<div class="target">
 						<select bind:value={tg.stat} aria-label="Caractéristique">
@@ -221,7 +242,6 @@
 					</div>
 				{/each}
 				<button type="button" class="link" onclick={() => addTarget({ stat: 'vitality', op: '>=', value: 3000 })}>+ {t.addConstraint}</button>
-				{#if query.targets.length}<small class="muted">Dernière colonne : {t.importance} si tout n’est pas atteignable.</small>{/if}
 			</fieldset>
 
 			<fieldset>
@@ -342,49 +362,30 @@
 			</fieldset>
 
 			<div class="actions">
-				{#if solving}
-					<button type="button" class="primary" disabled>{t.solving}</button>
-					<button type="button" onclick={cancel}>{t.cancel}</button>
-				{:else}
-					<button type="submit" class="primary">{t.solve}</button>
-				{/if}
-				<button type="button" onclick={share}>{copied ? t.copied : t.share}</button>
-				<button type="button" class="link" onclick={reset}>{t.reset}</button>
+				{#if noObjective}<p class="help hint">{t.noObjective}</p>{/if}
+				<div class="buttons">
+					{#if solving}
+						<button type="button" class="primary" onclick={stop}>{t.cancel}</button>
+					{:else}
+						<button type="submit" class="primary">{t.solve}</button>
+					{/if}
+					<button type="button" onclick={share}>{copied ? t.copied : t.share}</button>
+					<button type="button" class="link" onclick={reset}>{t.reset}</button>
+				</div>
 			</div>
-			{#if solving && progress}<p class="muted">{progress}</p>{/if}
 		</form>
 
-		<section class="panel results">
-			<h2>{t.results}</h2>
-			{#if solveError}
-				<div class="error">{solveError}</div>
-			{:else if !result}
-				<p class="muted">{t.noResults}</p>
-			{:else}
-				<div class="status" class:ok={result.status === 'optimal'} class:warn={result.status === 'closest'} class:bad={result.status === 'infeasible' || result.status === 'error'}>
-					{result.status === 'optimal' ? t.statusOptimal : result.status === 'closest' ? t.statusClosest : result.message ?? t.statusInfeasible}
-				</div>
-				{#if result.info.timeLimited}<div class="status warn">{t.timeLimited}</div>{/if}
-				<small class="muted">{t.info(result.info.candidates, result.info.variants, result.info.solves, result.info.ms)}</small>
-				{#if result.builds.length > 1}
-					<div class="tabs">
-						{#each result.builds as b, i (i)}
-							<button type="button" class:active={i === active} onclick={() => (active = i)}>
-								{t.build} {i + 1}
-								<small>{Math.round(b.score).toLocaleString('fr-FR')}</small>
-							</button>
-						{/each}
-					</div>
-				{/if}
-				{#if result.builds[active]}
-					<div class="export">
-						<button type="button" onclick={exportBuild}>{exported ? t.exportCopied : t.exportDofusbook}</button>
-						<small class="muted">{t.exportHelp}</small>
-					</div>
-					<BuildView build={result.builds[active]} />
-				{/if}
-			{/if}
-		</section>
+		<ResultsPanel
+			{result}
+			{solving}
+			{progress}
+			{elapsedMs}
+			budgetS={query.timeLimit ?? 20}
+			{stopped}
+			error={solveError}
+			onStop={stop}
+			onExport={exportBuild}
+		/>
 	</main>
 {/if}
 
@@ -415,6 +416,9 @@
 		border: 1px solid var(--border);
 		border-radius: 6px;
 		padding: 5px 8px;
+		min-width: 0;
+		max-width: 100%;
+		box-sizing: border-box;
 	}
 	:global(button) {
 		cursor: pointer;
@@ -437,18 +441,19 @@
 	}
 	main {
 		display: grid;
-		grid-template-columns: minmax(340px, 440px) 1fr;
+		grid-template-columns: minmax(340px, 440px) minmax(0, 1fr);
 		gap: 16px;
 		padding: 8px 24px 24px;
 		align-items: start;
 	}
 	@media (max-width: 900px) {
 		main {
-			grid-template-columns: 1fr;
+			/* minmax(0, …): long option texts must not widen the page past the screen */
+			grid-template-columns: minmax(0, 1fr);
 			padding: 8px;
 		}
 	}
-	.panel {
+	:global(.panel) {
 		background: var(--panel);
 		border: 1px solid var(--border);
 		border-radius: 12px;
@@ -486,6 +491,10 @@
 	}
 	label.small {
 		max-width: 130px;
+		min-width: 70px;
+	}
+	label {
+		min-width: 0;
 	}
 	.row {
 		display: flex;
@@ -506,9 +515,22 @@
 		gap: 6px;
 		align-items: center;
 	}
-	.target select:first-child {
+	.target select:first-child,
+	.target .grow {
 		flex: 1;
 		min-width: 0;
+	}
+	.target.head {
+		font-size: 0.75rem;
+		color: var(--muted);
+		margin-bottom: -4px;
+	}
+	.target.head span {
+		padding: 0 2px;
+	}
+	.icon-space {
+		width: 30px;
+		flex: none;
 	}
 	.op {
 		width: 52px;
@@ -551,10 +573,24 @@
 		font-size: 0.8rem;
 		color: var(--muted);
 	}
+	/* Always reachable: the form is long. */
 	.actions {
+		position: sticky;
+		bottom: 0;
+		margin: 0 -16px -14px;
+		padding: 10px 16px 12px;
+		background: var(--panel);
+		border-top: 1px solid var(--border);
+		border-radius: 0 0 12px 12px;
+		z-index: 2;
+	}
+	.buttons {
 		display: flex;
 		gap: 8px;
 		align-items: center;
+	}
+	.hint {
+		margin-bottom: 8px;
 	}
 	.primary {
 		background: var(--accent);
@@ -577,43 +613,5 @@
 		padding: 12px;
 		border-radius: 8px;
 		background: color-mix(in srgb, var(--ko) 20%, transparent);
-	}
-	.export {
-		display: flex;
-		gap: 0.75rem;
-		align-items: center;
-		margin: 0.5rem 0 0.75rem;
-	}
-	.results h2 {
-		margin-top: 0;
-	}
-	.status {
-		padding: 8px 12px;
-		border-radius: 8px;
-		margin-bottom: 6px;
-	}
-	.status.ok {
-		background: color-mix(in srgb, var(--ok) 18%, transparent);
-	}
-	.status.warn {
-		background: color-mix(in srgb, var(--accent) 18%, transparent);
-	}
-	.status.bad {
-		background: color-mix(in srgb, var(--ko) 18%, transparent);
-	}
-	.tabs {
-		display: flex;
-		gap: 6px;
-		margin: 10px 0 14px;
-		flex-wrap: wrap;
-	}
-	.tabs button {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-	}
-	.tabs button.active {
-		border-color: var(--accent);
-		color: var(--accent);
 	}
 </style>

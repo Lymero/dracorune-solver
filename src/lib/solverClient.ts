@@ -30,7 +30,11 @@ export function cancelSolve() {
  * step, so the time budget is enforced here: when it runs out, the worker is killed and the
  * best build it streamed so far is returned.
  */
-export function runSolve(query: SolveQuery, onProgress: (m: string) => void): Promise<SolveResult> {
+export function runSolve(
+	query: SolveQuery,
+	onProgress: (m: string) => void,
+	onSnapshot: (r: SolveResult) => void = () => {}
+): Promise<SolveResult> {
 	const w = getWorker();
 	const id = nextId++;
 	return new Promise((resolve, reject) => {
@@ -41,6 +45,7 @@ export function runSolve(query: SolveQuery, onProgress: (m: string) => void): Pr
 			done = true;
 			clearTimeout(timer);
 			w.removeEventListener('message', onMessage);
+			w.removeEventListener('error', onError);
 			stopCurrent = undefined;
 			if (r instanceof Error) reject(r);
 			else resolve(r);
@@ -56,12 +61,19 @@ export function runSolve(query: SolveQuery, onProgress: (m: string) => void): Pr
 			const m = ev.data;
 			if (m.id !== id) return;
 			if (m.type === 'progress') onProgress(m.message);
-			else if (m.type === 'snapshot') snapshot = m.result;
+			else if (m.type === 'snapshot') {
+				snapshot = m.result;
+				onSnapshot(m.result);
+			}
 			else if (m.type === 'done') finish(m.result);
 			else finish(new Error(m.message));
 		};
 		w.addEventListener('message', onMessage);
-		w.addEventListener('error', (e) => finish(new Error(e.message || 'Erreur du worker')), { once: true });
+		const onError = (e: ErrorEvent) => {
+			killWorker();
+			finish(snapshot ?? new Error(e.message || 'Erreur du worker'));
+		};
+		w.addEventListener('error', onError);
 		const req: WorkerRequest = {
 			type: 'solve',
 			id,

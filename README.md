@@ -66,6 +66,9 @@ src/lib/core/           pure TypeScript, no UI, fully unit-tested
   evaluate.ts           exact evaluation of a build (totals, sets, damage, conditions)
 src/lib/worker/         Web Workers: the search, and each HiGHS solve (stopped if it overruns)
 src/routes/+page.svelte the UI
+src/lib/components/            ResultsPanel (live progress, results), BuildView, ItemPicker
+src/lib/exportText.ts          text export (DofusBook)
+src/lib/share.ts               share links (query in the URL hash, sanitized on load)
 ```
 
 ### The model in one paragraph

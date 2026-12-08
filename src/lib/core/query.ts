@@ -70,6 +70,51 @@ export function expandTargets(targets: Target[]): ExpandedTarget[] {
 	return out;
 }
 
+/** A real number (an emptied number field gives null or '', which Number() turns into 0). */
+const isNum = (v: unknown) => v !== null && v !== '' && v !== undefined && Number.isFinite(Number(v));
+const num = (v: unknown, def: number, min: number, max: number) =>
+	isNum(v) ? Math.min(max, Math.max(min, Number(v))) : def;
+const int = (v: unknown, def: number, min: number, max: number) => Math.round(num(v, def, min, max));
+const list = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
+
+/**
+ * Makes any query safe to solve: fills missing fields (old or hand-edited links), clamps
+ * numbers (an emptied number field is null) and drops incomplete rows.
+ */
+export function sanitizeQuery(raw: Partial<SolveQuery> | null | undefined): SolveQuery {
+	const d = defaultQuery();
+	const q = { ...d, ...(raw ?? {}) } as SolveQuery;
+	const ch = { ...d.character, ...(raw?.character ?? {}) };
+	ch.level = int(ch.level, 200, 1, 200);
+	ch.breedId = int(ch.breedId, d.character.breedId, 1, 1000);
+	ch.allocation = ch.allocation && typeof ch.allocation === 'object' ? ch.allocation : {};
+	for (const [k, v] of Object.entries(ch.allocation)) (ch.allocation as Record<string, number>)[k] = int(v, 0, 0, 2000);
+	const combo = list<{ spellId: number; casts: number }>(raw?.combo)
+		.filter((e) => e && isNum(e.spellId))
+		.map((e) => ({ spellId: Number(e.spellId), casts: int(e.casts, 1, 1, 50) }));
+	if (!combo.length && raw?.spellId !== undefined && raw.spellId !== null) combo.push({ spellId: Number(raw.spellId), casts: 1 });
+	return {
+		...q,
+		character: ch,
+		targets: list<Target>(raw?.targets ?? d.targets)
+			.filter((t) => t && t.stat && isNum(t.value))
+			.map((t) => ({ ...t, value: Number(t.value), weight: t.weight === undefined || t.weight === null ? undefined : num(t.weight, 1, 0, 100) })),
+		weights: Object.fromEntries(
+			Object.entries(q.weights ?? {}).filter(([, w]) => isNum(w) && Number(w) !== 0).map(([k, w]) => [k, Number(w)])
+		),
+		spellId: undefined,
+		combo,
+		damageWeight: num(q.damageWeight, 1, -1000, 1000),
+		lockedItems: list<number>(q.lockedItems).filter(isNum),
+		excludedItems: list<number>(q.excludedItems).filter(isNum),
+		exos: list<ExoOffer>(q.exos)
+			.filter((e) => e && e.stat && isNum(e.value) && Number(e.value) !== 0)
+			.map((e) => ({ stat: e.stat, value: Number(e.value), count: int(e.count, 1, 1, 15) })),
+		alternatives: int(q.alternatives, 2, 0, 5),
+		timeLimit: int(q.timeLimit, 20, 3, 3600)
+	};
+}
+
 export function defaultQuery(): SolveQuery {
 	return {
 		character: {

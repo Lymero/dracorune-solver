@@ -433,6 +433,11 @@ export async function solveQuery(
 		const k = keyOf(b);
 		if (seen.has(k)) continue;
 		seen.add(k);
+		// A time-limited solve can stop on a poor build: only keep real alternatives (no more
+		// missed targets, no unmet condition, and at least half the best score).
+		const miss = (x: Evaluated) => x.evaluation.targets.filter((t) => !t.met).length;
+		const poor = winner.build.score > 0 && b.score < winner.build.score / 2;
+		if (b.evaluation.unmetConditions.length || miss(b) > miss(winner.build) || poor) continue;
 		builds.push(b);
 	}
 	builds.sort((x, y) => y.score - x.score);

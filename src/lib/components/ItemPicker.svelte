@@ -11,6 +11,8 @@
 
 	let query = $state('');
 	let open = $state(false);
+	let highlighted = $state(0);
+	const listId = `picker-${Math.random().toString(36).slice(2)}`;
 
 	const index = $derived(items.map((it) => ({ it, key: normalizeSearch(tr(it.name)) })));
 	const byId = $derived(new Map(items.map((it) => [it.id, it])));
@@ -27,6 +29,23 @@
 	function add(id: number) {
 		selected = [...selected, id];
 		query = '';
+		highlighted = 0;
+	}
+
+	// Enter must pick an item, not submit the form (which would start a search).
+	function onKey(e: KeyboardEvent) {
+		if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+			e.preventDefault();
+			open = true;
+			const n = matches.length;
+			if (n) highlighted = (highlighted + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
+		} else if (e.key === 'Enter') {
+			e.preventDefault();
+			const it = matches[Math.min(highlighted, matches.length - 1)];
+			if (it) add(it.id);
+		} else if (e.key === 'Escape') {
+			open = false;
+		}
 	}
 	function remove(id: number) {
 		selected = selected.filter((x) => x !== id);
@@ -47,14 +66,20 @@
 		type="search"
 		bind:value={query}
 		{placeholder}
+		role="combobox"
+		aria-expanded={open && matches.length > 0}
+		aria-controls={listId}
+		aria-autocomplete="list"
+		oninput={() => ((highlighted = 0), (open = true))}
+		onkeydown={onKey}
 		onfocus={() => (open = true)}
 		onblur={() => setTimeout(() => (open = false), 150)}
 	/>
 	{#if open && matches.length}
-		<ul class="menu">
-			{#each matches as it (it.id)}
-				<li>
-					<button type="button" onmousedown={(e) => e.preventDefault()} onclick={() => add(it.id)}>
+		<ul class="menu" id={listId} role="listbox">
+			{#each matches as it, i (it.id)}
+				<li role="option" aria-selected={i === highlighted}>
+					<button type="button" tabindex="-1" class:hl={i === highlighted} onmousedown={(e) => e.preventDefault()} onclick={() => add(it.id)}>
 						<span>{tr(it.name)}</span>
 						<small>{slotLabels[it.slot]} · niv. {it.level}</small>
 					</button>
@@ -122,7 +147,8 @@
 		cursor: pointer;
 		color: inherit;
 	}
-	.menu button:hover {
+	.menu button:hover,
+	.menu button.hl {
 		background: var(--chip);
 	}
 	small {
