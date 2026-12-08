@@ -1,30 +1,26 @@
 /**
- * Orchestrates the solves for one query:
- *   1. hard targets; if infeasible, minimize the weighted shortfall ("closest match"), then
- *      maximize the objective among builds with that minimal shortfall;
- *   2. one solve per crit level (expected-damage mode), each refined by re-linearizing the
- *      % damage multipliers around the previous solution;
- *   3. the best build by EXACT evaluation wins, then alternatives are found with no-good cuts.
+ * Orchestrates the solves for one query.
+ *
+ *  1. A fast model WITHOUT set bonuses gives a first build (hard targets; if they are
+ *     impossible, the weighted shortfall is minimized first: "closest match").
+ *  2. The full model (with set bonuses) is warm-started from the best build so far. Set bonuses
+ *     make the integer program much harder, so this solve is bounded by the time limit and
+ *     its incumbent is used if the limit is hit.
+ *  3. In expected-damage mode this is repeated per crit level (with "Critique >= level"), and
+ *     the % damage multipliers are re-linearized around the solution.
+ *  4. Every build is scored with the exact formula; the best wins. Alternatives come from
+ *     no-good cuts.
  */
-import { evalLinear } from './damage';
+import { CHARACTERISTICS, type Characteristic, type StatKey } from './stats';
+import { COST_TIERS } from './character';
+import { checkDnf } from './conditions';
+import { critChance, evalLinear, expectedDamageLinear } from './damage';
 import { evaluateBuild, type BuildEvaluation } from './evaluate';
+import type { LpRun, LpRunner } from './highsRunner';
 import { buildModel, type BuiltModel, type ModelOptions, type TaylorPoint } from './model';
-import { prepare, type Prepared } from './prepare';
+import { prepare, type CritLevel, type Prepared } from './prepare';
 import type { SolveQuery } from './query';
-import type { Characteristic, StatKey } from './stats';
-import type { GameData, ItemVariant } from './types';
-
-export interface HighsColumn {
-	Primal: number;
-}
-export interface HighsResultLike {
-	Status: string;
-	ObjectiveValue: number;
-	Columns: Record<string, HighsColumn>;
-}
-export interface HighsLike {
-	solve(lp: string, options?: Record<string, unknown>): HighsResultLike;
-}
+import { SLOT_KINDS, type GameData, type ItemVariant, type SlotKind } from './types';
 
 export interface SolvedBuild {
 	variants: ItemVariant[];
@@ -51,38 +47,46 @@ export interface SolveResult {
 }
 
 export type ProgressFn = (msg: string) => void;
-
-const FEASIBLE = new Set(['Optimal', 'Time limit reached', 'Iteration limit reached', 'Target for objective reached', 'Bound on objective reached']);
-
-function hasSolution(r: HighsResultLike, model: BuiltModel) {
-	void model;
-	return FEASIBLE.has(r.Status) && r.Columns && Object.keys(r.Columns).length > 0;
-}
+/** Receives the best result found so far, each time it improves. */
+export type SnapshotFn = (r: SolveResult) => void;
 
 interface Picked {
 	variants: ItemVariant[];
 	allocation: Partial<Record<Characteristic, number>>;
-	cut: Array<[string, number]>;
-	signature: string;
+	counts: Map<number, number>; // candidate index -> copies
 }
 
-function extract(r: HighsResultLike, model: BuiltModel, prep: Prepared): Picked {
+function extract(r: LpRun, model: BuiltModel, prep: Prepared): Picked {
 	const variants: ItemVariant[] = [];
-	const cut: Array<[string, number]> = [];
+	const counts = new Map<number, number>();
 	for (const { name, cand } of model.xVars) {
-		const v = Math.round(r.Columns[name]?.Primal ?? 0);
+		const v = Math.round(r.values.get(name) ?? 0);
 		if (v <= 0) continue;
-		cut.push([name, v]);
+		counts.set(cand, v);
 		for (let i = 0; i < v; i++) variants.push(prep.candidates[cand].variant);
 	}
 	const allocation: Partial<Record<Characteristic, number>> = {};
 	for (const { name, char } of model.allocVars) {
-		const v = Math.round(r.Columns[name]?.Primal ?? 0);
+		const v = Math.round(r.values.get(name) ?? 0);
 		if (v > 0) allocation[char] = (allocation[char] ?? 0) + v;
 	}
-	const signature = cut.map(([n, v]) => `${n}*${v}`).join(',');
-	return { variants, allocation, cut, signature };
+	return { variants, allocation, counts };
 }
+
+const signature = (p: Picked) =>
+	[...p.counts]
+		.sort((a, b) => a[0] - b[0])
+		.map(([c, v]) => `${c}*${v}`)
+		.join(',');
+
+/** Above this many candidates, modelling every set bonus at once makes HiGHS stall for minutes. */
+const EXACT_SETS_MAX_CANDIDATES = 2500;
+
+const setsOf = (...builds: Array<{ variants: ItemVariant[] } | undefined>) => {
+	const ids = new Set<number>();
+	for (const b of builds) for (const v of b?.variants ?? []) if (v.item.setId !== undefined) ids.add(v.item.setId);
+	return ids;
+};
 
 function exactScore(query: SolveQuery, ev: BuildEvaluation): number {
 	let s = 0;
@@ -91,11 +95,78 @@ function exactScore(query: SolveQuery, ev: BuildEvaluation): number {
 	return s;
 }
 
+/** Integer values of a model's columns that reproduce a known build (partial MIP start). */
+function startFor(
+	build: Picked & { evaluation: BuildEvaluation },
+	model: BuiltModel,
+	prep: Prepared
+): Map<string, number> {
+	const start = new Map<string, number>();
+	// Map the build's variants onto this model's candidates (by key, else another surviving
+	// variant of the same item, which dominates the pruned one).
+	const byKey = new Map(prep.candidates.map((c, i) => [c.variant.key, i]));
+	const byItem = new Map<number, number>();
+	prep.candidates.forEach((c, i) => {
+		if (!byItem.has(c.variant.item.id)) byItem.set(c.variant.item.id, i);
+	});
+	const counts = new Map<number, number>();
+	for (const v of build.variants) {
+		const i = byKey.get(v.key) ?? byItem.get(v.item.id);
+		if (i !== undefined) counts.set(i, (counts.get(i) ?? 0) + 1);
+	}
+	for (const { name, cand } of model.xVars) start.set(name, counts.get(cand) ?? 0);
+	// characteristic points, cheapest tiers first
+	const byChar = new Map<Characteristic, string[]>();
+	for (const { name, char } of model.allocVars) {
+		if (!byChar.has(char)) byChar.set(char, []);
+		byChar.get(char)!.push(name);
+	}
+	for (const c of CHARACTERISTICS) {
+		const names = byChar.get(c);
+		if (!names) continue;
+		let left = build.allocation[c] ?? 0;
+		let prev = 0;
+		COST_TIERS[c].forEach(([upTo], t) => {
+			const n = Math.max(0, Math.min(left, upTo - prev));
+			start.set(names[t], n);
+			left -= n;
+			prev = upTo;
+		});
+	}
+	// set thresholds
+	const setCount = new Map<number, Set<number>>();
+	for (const v of build.variants) {
+		const sid = v.item.setId;
+		if (sid === undefined) continue;
+		if (!setCount.has(sid)) setCount.set(sid, new Set());
+		setCount.get(sid)!.add(v.item.id);
+	}
+	for (const sv of model.setVars) {
+		const n = setCount.get(sv.setId)?.size ?? 0;
+		for (let k = 1; k <= sv.K; k++) start.set(`${sv.prefix}${k}`, n >= k ? 1 : 0);
+	}
+	// conditions: enforce the first clause the build satisfies
+	const total = build.evaluation.total;
+	const worn = new Set(build.variants.map((v) => v.item.id));
+	const dnfOf = new Map(prep.candidates.map((c) => [c.variant.item.id, c.dnf]));
+	for (const cv of model.condVars) {
+		const dnf = dnfOf.get(cv.itemId);
+		let chosen = -1;
+		if (worn.has(cv.itemId) && dnf) {
+			chosen = dnf.findIndex((clause) => checkDnf([clause], (st) => total[st] ?? 0));
+			if (chosen < 0) chosen = 0;
+		}
+		cv.clauses.forEach((z, i) => start.set(z, i === chosen ? 1 : 0));
+	}
+	return start;
+}
+
 export async function solveQuery(
 	data: GameData,
 	query: SolveQuery,
-	getHighs: () => Promise<HighsLike>,
-	onProgress: ProgressFn = () => {}
+	runner: LpRunner,
+	onProgress: ProgressFn = () => {},
+	onSnapshot: SnapshotFn = () => {}
 ): Promise<SolveResult> {
 	const t0 = Date.now();
 	let solves = 0;
@@ -114,26 +185,23 @@ export async function solveQuery(
 		return { status: 'error', builds: [], info: info(), message: 'Sort introuvable dans les données.' };
 	}
 
-	let highs = await getHighs();
-	const options = {
-		output_flag: false,
-		time_limit: query.timeLimit ?? 20,
-		mip_rel_gap: 1e-4
-	};
-	const run = async (model: BuiltModel): Promise<HighsResultLike> => {
+	/** Total time budget (s). Each solve gets at most what is left. */
+	const budget = query.timeLimit ?? 20;
+	const remaining = () => Math.max(1, budget - (Date.now() - t0) / 1000);
+	const run = async (
+		model: BuiltModel,
+		start?: Map<string, number>,
+		cap = Infinity,
+		onIncumbent?: (values: Map<string, number>) => void
+	): Promise<LpRun> => {
 		solves++;
-		try {
-			const r = highs.solve(model.lp, options);
-			if (r.Status === 'Time limit reached') timeLimited = true;
-			return r;
-		} catch (e) {
-			// The WASM heap can get corrupted after a crash: reload once and retry.
-			highs = await getHighs();
-			return highs.solve(model.lp, options);
-		}
+		const r = await runner(model.lp, { timeLimit: Math.min(cap, remaining()), start, onIncumbent });
+		if (r.timeLimited) timeLimited = true;
+		return r;
 	};
+	const ok = (r: LpRun) => r.status === 'optimal' || r.status === 'feasible';
 
-	const evaluate = (p: Picked): SolvedBuild => {
+	const evaluate = (p: Picked) => {
 		const evaluation = evaluateBuild(
 			p.variants,
 			prep.sets,
@@ -143,118 +211,221 @@ export async function solveQuery(
 			prep.spell,
 			query.range
 		);
-		return {
-			variants: p.variants,
-			allocation: evaluation.allocation,
-			evaluation,
-			score: exactScore(query, evaluation)
-		};
+		return { ...p, evaluation, score: exactScore(query, evaluation) };
 	};
+	type Evaluated = ReturnType<typeof evaluate>;
 
-	// Crit levels to try.
-	const spell = prep.spell;
-	let levels: Array<{ c: number; critMin?: number }> = [{ c: 0 }];
-	if (spell && spell.critChance > 0 && spell.critical.length) {
-		const base = spell.critChance / 100;
-		if (query.critMode === 'critical') levels = [{ c: 1 }];
-		else if (query.critMode === 'normal') levels = [{ c: 0 }];
-		else {
-			const grid = [base, 0.25, 0.5, 0.75, 1].filter((c, i, a) => c >= base && a.indexOf(c) === i);
-			levels = grid.map((c) => ({ c, critMin: Math.ceil(c * 100 - spell.critChance - 1e-9) }));
+	let bestSoFar: Evaluated | undefined;
+	const snapshotOf = (b: Evaluated): SolveResult => ({
+		status: b.evaluation.targets.every((t) => t.met) && b.evaluation.unmetConditions.length === 0 ? 'optimal' : 'closest',
+		builds: [{ variants: b.variants, allocation: b.evaluation.allocation, evaluation: b.evaluation, score: b.score }],
+		info: { ...info(), timeLimited: true }
+	});
+	/** Feasible builds are compared by score; closest-match builds by shortfall first. */
+	const better = (a: Evaluated, b: Evaluated | undefined) => {
+		if (!b) return true;
+		const miss = (x: Evaluated) => x.evaluation.targets.filter((t) => !t.met).length + x.evaluation.unmetConditions.length;
+		if (miss(a) !== miss(b)) return miss(a) < miss(b);
+		return a.score > b.score + 1e-9;
+	};
+	const offer = (b: Evaluated) => {
+		if (b.evaluation.unmetConditions.length) return;
+		if (better(b, bestSoFar)) {
+			bestSoFar = b;
+			onSnapshot(snapshotOf(b));
 		}
-	}
-	const zeroTaylor: TaylorPoint = { E0: 0, m1: 0, m2: 0 };
-	const hasMultipliers = !!spell && (prep.directions.has('spellDmgPct') || prep.directions.has('rangedDmgPct') || prep.directions.has('meleeDmgPct'));
+	};
+	const listen = (m: BuiltModel) => (values: Map<string, number>) =>
+		offer(evaluate(extract({ status: 'feasible', objective: 0, values, timeLimited: false }, m, prep)));
 
-	// Phase 1: feasibility of hard targets (with the first crit level).
+	const spell = prep.spell;
+	const zeroTaylor: TaylorPoint = { E0: 0, m1: 0, m2: 0 };
+	const hasMultipliers =
+		!!spell &&
+		(prep.directions.has('spellDmgPct') || prep.directions.has('rangedDmgPct') || prep.directions.has('meleeDmgPct'));
+
+	// Phase 1: a fast model (no set bonuses, no Dracorunes) gives a first valid build and tells
+	// whether the targets look reachable. If it fails, minimize the weighted shortfall on the
+	// full model, warm-started from the closest fast build ("closest match").
+	const exactSets = prep.candidates.length <= EXACT_SETS_MAX_CANDIDATES;
 	let mode: ModelOptions['mode'] = 'hard';
 	let penaltyCap: number | undefined;
-	onProgress('Recherche d’un stuff qui respecte les contraintes…');
+	const first: CritLevel[] = [prep.levels[0]];
+	const fast = { noSets: true };
+	const prepFast = query.allowDracorunes ? prepare(data, { ...query, allowDracorunes: false }) : prep;
+	const listenFast = (m: BuiltModel) => (values: Map<string, number>) =>
+		offer(evaluate(extract({ status: 'feasible', objective: 0, values, timeLimited: false }, m, prepFast)));
+	onProgress('Recherche d’un premier stuff…');
+	let seed: Evaluated | undefined;
 	{
-		const m = buildModel(prep, query, { critLevel: levels[0].c, taylor: zeroTaylor, mode: 'hard' });
-		const r = await run(m);
-		if (!hasSolution(r, m)) {
-			if (prep.targets.length === 0) {
-				return { status: 'infeasible', builds: [], info: info(), message: 'Aucun stuff possible avec ces objets verrouillés/exclus.' };
+		const m = buildModel(prepFast, query, { levels: first, taylor: zeroTaylor, mode: 'hard', ...fast });
+		const r = await run(m, undefined, budget / 3, listenFast(m));
+		if (ok(r)) {
+			seed = evaluate(extract(r, m, prepFast));
+			offer(seed);
+		} else {
+			onProgress('Contraintes difficiles : recherche du stuff le plus proche…');
+			const mf = buildModel(prepFast, query, { levels: first, taylor: zeroTaylor, mode: 'minPenalty', ...fast });
+			const rf = await run(mf, undefined, budget / 4, listenFast(mf));
+			const fastSeed = ok(rf) ? evaluate(extract(rf, mf, prepFast)) : undefined;
+			const mp = buildModel(prep, query, {
+				levels: first,
+				taylor: zeroTaylor,
+				mode: 'minPenalty',
+				setIds: exactSets ? undefined : setsOf(fastSeed)
+			});
+			const rp = await run(mp, fastSeed ? startFor(fastSeed, mp, prep) : undefined, budget / 3, listen(mp));
+			seed = ok(rp) ? evaluate(extract(rp, mp, prep)) : fastSeed;
+			if (!seed) {
+				return { status: 'infeasible', builds: [], info: info(), message: 'Aucun stuff possible (objets imposés incompatibles ?).' };
 			}
-			onProgress('Contraintes impossibles : recherche du stuff le plus proche…');
-			const mp = buildModel(prep, query, { critLevel: levels[0].c, taylor: zeroTaylor, mode: 'minPenalty' });
-			const rp = await run(mp);
-			if (!hasSolution(rp, mp)) {
-				return { status: 'infeasible', builds: [], info: info(), message: 'Aucun stuff possible (objets verrouillés incompatibles ?).' };
+			// Same penalty as the model, computed exactly (a killed solve has no objective value).
+			const total = seed.evaluation.total;
+			let pen = 0;
+			for (const t of prep.targets) {
+				const v = total[t.stat] ?? 0;
+				const short = t.op === '>=' ? t.value - v : t.op === '<=' ? v - t.value : Math.abs(v - t.value);
+				if (short > 0) pen += (short * 100 * t.weight) / Math.max(1, Math.abs(t.value));
 			}
-			mode = 'penaltyCapped';
-			penaltyCap = rp.ObjectiveValue * (1 + 1e-6) + 1e-6;
+			if (pen > 1e-6) {
+				mode = 'penaltyCapped';
+				penaltyCap = pen * (1 + 1e-6) + 1e-6;
+			}
+			offer(seed);
 		}
 	}
 
-	// Phase 2: optimize for each crit level, re-linearizing multipliers.
-	let best: { build: SolvedBuild; opts: ModelOptions } | undefined;
-	for (const [li, level] of levels.entries()) {
+	// Phase 2: full model per crit level, warm-started, with multiplier refinement.
+	let best: { build: Evaluated; opts: ModelOptions; model: BuiltModel } | undefined;
+	const consider = (b: Evaluated, opts: ModelOptions, model: BuiltModel) => {
+		if (!best || b.score > best.build.score + 1e-9) best = { build: b, opts, model };
+	};
+	let incumbent: Evaluated | undefined = seed;
+	/** Time kept for the local search (phase 2b) and the alternatives (phase 3). */
+	const tailShare = (exactSets ? 0.25 : 0.45) + (query.alternatives > 0 ? 0.15 : 0);
+	const tStart2 = Date.now();
+	const phase2Budget = (budget - (tStart2 - t0) / 1000) * (1 - tailShare);
+	const lnsReserve = () => Math.max(0, remaining() - Math.max(0, phase2Budget - (Date.now() - tStart2) / 1000));
+	for (const [li, level] of prep.levels.entries()) {
 		let taylor = zeroTaylor;
 		let lastSig = '';
-		const iters = hasMultipliers ? 3 : 1;
+		const iters = hasMultipliers ? 2 : 1;
 		for (let it = 0; it < iters; it++) {
 			onProgress(
-				levels.length > 1
-					? `Optimisation (critique ${Math.round(level.c * 100)} %, ${li + 1}/${levels.length})…`
+				prep.levels.length > 1
+					? `Optimisation (critique ${Math.round(level.c * 100)} %, ${li + 1}/${prep.levels.length})…`
 					: 'Optimisation…'
 			);
-			const opts: ModelOptions = { critLevel: level.c, critMin: level.critMin, taylor, mode, penaltyCap };
-			const m = buildModel(prep, query, opts);
-			const r = await run(m);
-			if (!hasSolution(r, m)) break; // e.g. crit level unreachable together with targets
-			const picked = extract(r, m, prep);
-			const build = evaluate(picked);
-			if (!best || build.score > best.build.score + 1e-9) best = { build, opts };
-			if (!m.damageExpr || picked.signature === lastSig) break;
-			lastSig = picked.signature;
+			const share = Math.max(0.5, remaining() - lnsReserve()) / Math.max(1, (prep.levels.length - li) * iters - it);
+			// Exact: all set bonuses in one model. Large instances: first without set bonuses (fast,
+			// honours the time limit), then with the bonuses of the sets that build and the
+			// incumbent actually use.
+			const steps: Array<ReadonlySet<number> | undefined> = exactSets ? [undefined] : [new Set<number>(), undefined];
+			let picked: Evaluated | undefined;
+			for (const [si, step] of steps.entries()) {
+				const setIds = exactSets ? undefined : (step ?? setsOf(picked, incumbent));
+				const opts: ModelOptions = { levels: [level], taylor, mode, penaltyCap, setIds };
+				const m = buildModel(prep, query, opts);
+				const cap = steps.length === 1 ? share : share * (si === 0 ? 0.6 : 0.4);
+				const r = await run(m, incumbent ? startFor(incumbent, m, prep) : undefined, cap, listen(m));
+				if (!ok(r)) continue;
+				const b = evaluate(extract(r, m, prep));
+				offer(b);
+				consider(b, opts, m);
+				if (!picked || b.score > picked.score + 1e-9) picked = b;
+				incumbent = best?.build ?? b;
+			}
+			if (!picked) break; // e.g. crit level unreachable together with the targets
+			const sig = signature(picked);
+			if (!spell || sig === lastSig) break;
+			lastSig = sig;
+			const tot = picked.evaluation.total;
 			taylor = {
-				E0: evalLinear(m.damageExpr, build.evaluation.total),
-				m1: build.evaluation.total.spellDmgPct ?? 0,
-				m2: (query.range === 'melee' ? build.evaluation.total.meleeDmgPct : build.evaluation.total.rangedDmgPct) ?? 0
+				E0: evalLinear(expectedDamageLinear(spell, critChance(spell, tot)), tot),
+				m1: tot.spellDmgPct ?? 0,
+				m2: (query.range === 'melee' ? tot.meleeDmgPct : tot.rangedDmgPct) ?? 0
 			};
 		}
 	}
+	// Phase 2b: local search. Re-optimize a few slot kinds at a time, everything else kept to the
+	// best build's items (with all their variants): small models that HiGHS solves exactly, set
+	// bonuses included, which fixes what the time-limited big models missed.
+	const altReserve = () => (query.alternatives > 0 ? budget * 0.15 : 0);
+	if (best && remaining() - altReserve() > 1) {
+		onProgress('Amélioration locale…');
+		const pairs: SlotKind[][] = [];
+		for (let a = 0; a < SLOT_KINDS.length; a++)
+			for (let b = a + 1; b < SLOT_KINDS.length; b++) pairs.push([SLOT_KINDS[a], SLOT_KINDS[b]]);
+		let rnd = 12345;
+		const next = () => (rnd = (rnd * 1103515245 + 12345) % 2147483648) / 2147483648;
+		for (let i = pairs.length - 1; i > 0; i--) {
+			const j = Math.floor(next() * (i + 1));
+			[pairs[i], pairs[j]] = [pairs[j], pairs[i]];
+		}
+		let sinceImprove = 0;
+		for (let k = 0; sinceImprove < pairs.length && remaining() - altReserve() > 1; k++) {
+			const free = new Set(pairs[k % pairs.length]);
+			const cur = (best as { build: Evaluated }).build;
+			const keep = new Set(cur.variants.filter((v) => !free.has(v.item.slot)).map((v) => v.item.id));
+			const sub: Prepared = {
+				...prep,
+				candidates: prep.candidates.filter((c) => free.has(c.variant.item.slot) || keep.has(c.variant.item.id))
+			};
+			const opts: ModelOptions = { ...(best as { opts: ModelOptions }).opts, setIds: undefined, cuts: undefined };
+			const m = buildModel(sub, query, opts);
+			const r = await run(m, startFor(cur, m, sub), Math.min(3, remaining() - altReserve()));
+			sinceImprove++;
+			if (!ok(r)) continue;
+			const b = evaluate(extract(r, m, sub));
+			offer(b);
+			if (b.evaluation.unmetConditions.length === 0 && better(b, cur)) {
+				best = { build: b, opts: { ...opts }, model: buildModel(prep, query, opts) };
+				sinceImprove = 0;
+			}
+		}
+	}
+	if (seed && (!best || seed.score > best.build.score + 1e-9)) {
+		// the set-less build is valid too (its set bonuses are counted by the exact evaluation)
+		const opts: ModelOptions = { levels: first, taylor: zeroTaylor, mode, penaltyCap };
+		best = { build: seed, opts, model: buildModel(prep, query, opts) };
+	}
 	if (!best) return { status: 'infeasible', builds: [], info: info(), message: 'Aucune solution trouvée.' };
+	const winner = best as { build: Evaluated; opts: ModelOptions; model: BuiltModel };
 
-	// Phase 3: alternatives.
-	const builds = [best.build];
+	// Phase 3: alternatives (no-good cuts on the winning model).
+	const builds: Evaluated[] = [winner.build];
 	const cuts: Array<Array<[string, number]>> = [];
-	const firstModel = buildModel(prep, query, best.opts);
-	const sigOf = (b: SolvedBuild) => b.variants.map((v) => v.key).sort().join(',');
-	const seen = new Set([sigOf(best.build)]);
-	cuts.push(cutFor(best.build, firstModel, prep));
+	const cutOf = (p: Picked, m: BuiltModel) =>
+		m.xVars
+			.filter(({ cand }) => p.counts.has(cand))
+			.map(({ name, cand }) => [name, p.counts.get(cand)!] as [string, number]);
+	const keyOf = (b: Evaluated) => b.variants.map((v) => v.key).sort().join(',');
+	const seen = new Set([keyOf(winner.build)]);
+	cuts.push(cutOf(winner.build, winner.model));
 	for (let a = 0; a < query.alternatives; a++) {
 		onProgress(`Recherche d’alternatives (${a + 1}/${query.alternatives})…`);
-		const m = buildModel(prep, query, { ...best.opts, cuts });
-		const r = await run(m);
-		if (!hasSolution(r, m)) break;
-		const picked = extract(r, m, prep);
-		cuts.push(picked.cut);
-		const b = evaluate(picked);
-		const sig = sigOf(b);
-		if (seen.has(sig)) continue;
-		seen.add(sig);
+		const m = buildModel(prep, query, { ...winner.opts, cuts });
+		if (remaining() <= 1.5) break;
+		const r = await run(m, undefined, remaining() / (query.alternatives - a));
+		if (!ok(r)) break;
+		const b = evaluate(extract(r, m, prep));
+		cuts.push(cutOf(b, m));
+		const k = keyOf(b);
+		if (seen.has(k)) continue;
+		seen.add(k);
 		builds.push(b);
 	}
 	builds.sort((x, y) => y.score - x.score);
 
 	const allMet = builds[0].evaluation.targets.every((t) => t.met);
 	return {
-		status: mode === 'hard' && allMet ? 'optimal' : 'closest',
-		builds,
+		status: allMet && builds[0].evaluation.unmetConditions.length === 0 ? 'optimal' : 'closest',
+		builds: builds.map((b) => ({
+			variants: b.variants,
+			allocation: b.evaluation.allocation,
+			evaluation: b.evaluation,
+			score: b.score
+		})),
 		info: info()
 	};
-}
-
-function cutFor(build: SolvedBuild, model: BuiltModel, prep: Prepared): Array<[string, number]> {
-	const counts = new Map<string, number>();
-	for (const v of build.variants) counts.set(v.key, (counts.get(v.key) ?? 0) + 1);
-	const out: Array<[string, number]> = [];
-	for (const { name, cand } of model.xVars) {
-		const n = counts.get(prep.candidates[cand].variant.key);
-		if (n) out.push([name, n]);
-	}
-	return out;
 }

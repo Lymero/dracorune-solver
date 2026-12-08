@@ -16,7 +16,7 @@
 import { COST_TIERS, nakedStats, statPoints, valueForPoints } from './character';
 import { expectedDamageLinear, type LinearExpr } from './damage';
 import { LpBuilder, type Term } from './lp';
-import type { Prepared } from './prepare';
+import type { CritLevel, Prepared } from './prepare';
 import type { SolveQuery } from './query';
 import { CHARACTERISTICS, type Characteristic, type StatKey, type StatVec } from './stats';
 import { SLOT_CAPACITY, type SlotKind } from './types';
@@ -31,12 +31,19 @@ export interface TaylorPoint {
 }
 
 export interface ModelOptions {
-	/** Crit chance (0..1) used in the damage objective. */
-	critLevel: number;
-	/** Minimum value of the Critique stat (to guarantee critLevel). */
-	critMin?: number;
+	/**
+	 * Crit levels. With one level, its crit chance is used directly. With several, the model
+	 * picks one (binary per level, "Critique >= level" enforced) and gets that level's damage.
+	 */
+	levels: CritLevel[];
 	taylor: TaylorPoint;
 	mode: 'hard' | 'minPenalty' | 'penaltyCapped';
+	/** Ignore set bonuses (much easier model, used to get a fast warm start). */
+	noSets?: boolean;
+	/** Only model the bonuses of these sets (others still count in the exact evaluation). */
+	setIds?: ReadonlySet<number>;
+	/** Forbid Dracorune variants (smaller model, used to get a fast warm start). */
+	noRunes?: boolean;
 	penaltyCap?: number;
 	/** Previous solutions to exclude: lists of [varName, value]. */
 	cuts?: Array<Array<[string, number]>>;
@@ -47,6 +54,8 @@ export interface BuiltModel {
 	xVars: Array<{ name: string; cand: number }>;
 	allocVars: Array<{ name: string; char: Characteristic }>;
 	penaltyVars: Array<{ name: string; target: number }>;
+	setVars: Array<{ setId: number; prefix: string; K: number }>;
+	condVars: Array<{ itemId: number; clauses: string[] }>;
 	damageExpr?: LinearExpr;
 	objectiveConstant: number;
 }
@@ -115,7 +124,8 @@ export function buildModel(prep: Prepared, query: SolveQuery, opts: ModelOptions
 	const byItem = new Map<number, number[]>();
 	prep.candidates.forEach((c, i) => {
 		const name = `x${i}`;
-		if (c.copies > 1) lp.addVar(name, 'integer', 0, c.copies);
+		if (opts.noRunes && c.variant.rune) lp.addVar(name, 'integer', 0, 0);
+		else if (c.copies > 1) lp.addVar(name, 'integer', 0, c.copies);
 		else lp.addVar(name, 'binary');
 		xVars.push({ name, cand: i });
 		const id = c.variant.item.id;
@@ -169,7 +179,9 @@ export function buildModel(prep: Prepared, query: SolveQuery, opts: ModelOptions
 
 	// --- sets
 	let yCount = 0;
-	for (const [sid, set] of prep.sets) {
+	const setVars: BuiltModel['setVars'] = [];
+	for (const [sid, set] of opts.noSets ? [] : prep.sets) {
+		if (opts.setIds && !opts.setIds.has(sid)) continue;
 		const members = new Map<number, number[]>(); // item id -> candidate indices
 		prep.candidates.forEach((c, i) => {
 			if (c.variant.item.setId !== sid) return;
@@ -178,24 +190,39 @@ export function buildModel(prep: Prepared, query: SolveQuery, opts: ModelOptions
 			members.get(id)!.push(i);
 		});
 		if (members.size < 2) continue;
-		const maxK = Math.min(members.size, set.bonuses.length - 1);
-		const relevant = set.bonuses.some((b, k) => k <= maxK && Object.keys(b).some((s) => statSet.has(s as StatKey)));
+		// Most items of a set that can be worn together (slot capacities).
+		const perSlot = new Map<SlotKind, number>();
+		for (const idx of members.values()) {
+			const slot = prep.candidates[idx[0]].variant.item.slot;
+			perSlot.set(slot, (perSlot.get(slot) ?? 0) + 1);
+		}
+		let wearable = 0;
+		for (const [slot, n] of perSlot) wearable += Math.min(n, SLOT_CAPACITY[slot]);
+		const K = Math.min(wearable, members.size);
+		if (K < 2) continue;
+		const bonusAt = (k: number) => set.bonuses[Math.min(k, set.bonuses.length - 1)] ?? {};
+		const relevant = Array.from({ length: K }, (_, i) => bonusAt(i + 1)).some((b) =>
+			Object.keys(b).some((st) => statSet.has(st as StatKey))
+		);
 		if (!relevant) continue;
+		// w_k = 1 if at least k items of the set are worn (w_1 >= w_2 >= ...), so the bonus is
+		// sum_k (B_k - B_{k-1}) w_k and the count is sum_k w_k.
 		const s = yCount++;
-		const one: Term[] = [];
+		setVars.push({ setId: sid, prefix: `w${s}_`, K });
 		const count: Term[] = [];
-		for (let k = 0; k <= members.size; k++) {
-			const name = `y${s}_${k}`;
+		for (let k = 1; k <= K; k++) {
+			const name = `w${s}_${k}`;
 			lp.addVar(name, 'binary');
-			one.push([1, name]);
-			count.push([k, name]);
-			const bonus = set.bonuses[Math.min(k, set.bonuses.length - 1)] ?? {};
-			if (k === 0) continue;
-			for (const [st, v] of Object.entries(bonus)) {
-				if (v && statSet.has(st as StatKey)) statTerms.get(st as StatKey)!.push([-v, name]);
+			count.push([1, name]);
+			if (k > 1) lp.addConstraint([[1, name], [-1, `w${s}_${k - 1}`]], '<=', 0, 'set');
+			const cur = bonusAt(k);
+			const prev = bonusAt(k - 1);
+			for (const st of new Set([...Object.keys(cur), ...Object.keys(prev)])) {
+				const key = st as StatKey;
+				const d = (cur[key] ?? 0) - (prev[key] ?? 0);
+				if (d && statSet.has(key)) statTerms.get(key)!.push([-d, name]);
 			}
 		}
-		lp.addConstraint(one, '=', 1, 'set');
 		for (const idx of members.values()) for (const i of idx) count.push([-1, `x${i}`]);
 		lp.addConstraint(count, '=', 0, 'set');
 	}
@@ -239,13 +266,17 @@ export function buildModel(prep: Prepared, query: SolveQuery, opts: ModelOptions
 	// --- item conditions (big-M, gated by z)
 	const { ub, lb } = statBounds(prep, query, stats);
 	let zCount = 0;
-	for (const [, idx] of byItem) {
+	const condVars: BuiltModel['condVars'] = [];
+	for (const [itemId, idx] of byItem) {
 		const cand = prep.candidates[idx[0]];
 		if (!cand.dnf) continue;
 		const zs: Term[] = [];
+		const cv = { itemId, clauses: [] as string[] };
+		condVars.push(cv);
 		for (const clause of cand.dnf) {
 			const z = `z${zCount++}`;
 			lp.addVar(z, 'binary');
+			cv.clauses.push(z);
 			zs.push([cand.copies, z]);
 			for (const atom of clause) {
 				if (atom.op === '!') continue;
@@ -308,9 +339,6 @@ export function buildModel(prep: Prepared, query: SolveQuery, opts: ModelOptions
 	if (opts.mode === 'penaltyCapped' && penaltyTerms.length)
 		lp.addConstraint(penaltyTerms, '<=', opts.penaltyCap ?? 0, 'pen');
 
-	if (opts.critMin !== undefined && opts.critMin > 0 && statSet.has('crit'))
-		lp.addConstraint([[1, statVar('crit')]], '>=', opts.critMin, 'crit');
-
 	// --- no-good cuts
 	for (const cut of opts.cuts ?? []) {
 		// the previous picks cannot all be taken again
@@ -331,20 +359,59 @@ export function buildModel(prep: Prepared, query: SolveQuery, opts: ModelOptions
 		}
 		const dw = query.damageWeight ?? 1;
 		if (prep.spell && dw) {
-			damageExpr = expectedDamageLinear(prep.spell, opts.critLevel);
+			const spell = prep.spell;
 			const { E0, m1, m2 } = opts.taylor;
 			const A0 = 1 + m1 / 100;
 			const B0 = 1 + m2 / 100;
-			const k = dw * A0 * B0;
-			lp.addObjectiveConstant(k * damageExpr.constant);
-			for (const [st, c] of Object.entries(damageExpr.coef)) {
-				if (c) lp.addObjective(k * c, statVar(st as StatKey));
-			}
-			if (E0 > 0) {
-				const rangeStat: StatKey = query.range === 'melee' ? 'meleeDmgPct' : 'rangedDmgPct';
-				lp.addObjective((dw * E0 * B0) / 100, statVar('spellDmgPct'));
-				lp.addObjective((dw * E0 * A0) / 100, statVar(rangeStat));
-				lp.addObjectiveConstant(-(dw * E0 * B0 * m1) / 100 - (dw * E0 * A0 * m2) / 100);
+			const rangeStat: StatKey = query.range === 'melee' ? 'meleeDmgPct' : 'rangedDmgPct';
+			// f(level) = dw * [A0 B0 E_level(x) + E0 B0 (m1 - m1_0)/100 + E0 A0 (m2 - m2_0)/100]
+			const objectiveFor = (c: number): LinearExpr => {
+				const e = expectedDamageLinear(spell, c);
+				const out: LinearExpr = { constant: dw * A0 * B0 * e.constant, coef: {} };
+				for (const [st, v] of Object.entries(e.coef)) out.coef[st as StatKey] = dw * A0 * B0 * (v ?? 0);
+				if (E0 > 0) {
+					out.coef.spellDmgPct = (out.coef.spellDmgPct ?? 0) + (dw * E0 * B0) / 100;
+					out.coef[rangeStat] = (out.coef[rangeStat] ?? 0) + (dw * E0 * A0) / 100;
+					out.constant -= (dw * E0 * B0 * m1) / 100 + (dw * E0 * A0 * m2) / 100;
+				}
+				return out;
+			};
+			const levels = opts.levels.length ? opts.levels : [{ c: 0 }];
+			damageExpr = expectedDamageLinear(spell, levels[0].c);
+			if (levels.length === 1) {
+				const f = objectiveFor(levels[0].c);
+				const cm = levels[0].critMin ?? 0;
+				if (cm > 0 && statSet.has('crit')) lp.addConstraint([[1, statVar('crit')]], '>=', cm, 'crit');
+				lp.addObjectiveConstant(f.constant);
+				for (const [st, c] of Object.entries(f.coef))
+					if (c && statSet.has(st as StatKey)) lp.addObjective(c, statVar(st as StatKey));
+			} else {
+				const pick: Term[] = [];
+				const critTerms: Term[] = [];
+				levels.forEach((l, i) => {
+					const tv = lp.addVar(`t${i}`, 'binary');
+					pick.push([1, tv]);
+					if (l.critMin) critTerms.push([-l.critMin, tv]);
+					const f = objectiveFor(l.c);
+					let M = Math.abs(f.constant);
+					for (const [st, c] of Object.entries(f.coef)) {
+						const k = st as StatKey;
+						M += Math.abs(c ?? 0) * Math.max(Math.abs(ub[k] ?? 0), Math.abs(lb[k] ?? 0));
+					}
+					M = M * 1.1 + 100;
+					const zv = lp.addVar(`dz${i}`, 'continuous', -M, M);
+					// z <= f(x) + M (1 - t)
+					const terms: Term[] = [[1, zv], [M, tv]];
+					for (const [st, c] of Object.entries(f.coef))
+						if (c && statSet.has(st as StatKey)) terms.push([-c, statVar(st as StatKey)]);
+					lp.addConstraint(terms, '<=', f.constant + M, 'dmg');
+					// z <= M t
+					lp.addConstraint([[1, zv], [-M, tv]], '<=', 0, 'dmg');
+					lp.addObjective(1, zv);
+				});
+				lp.addConstraint(pick, '=', 1, 'lvl');
+				if (critTerms.length && statSet.has('crit'))
+					lp.addConstraint([[1, statVar('crit')], ...critTerms], '>=', 0, 'crit');
 			}
 		}
 	}
@@ -354,6 +421,8 @@ export function buildModel(prep: Prepared, query: SolveQuery, opts: ModelOptions
 		xVars,
 		allocVars,
 		penaltyVars,
+		setVars,
+		condVars,
 		damageExpr,
 		objectiveConstant: lp.objectiveConstant
 	};

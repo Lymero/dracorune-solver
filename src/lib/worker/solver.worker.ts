@@ -1,13 +1,13 @@
 /// <reference lib="webworker" />
-import highsLoader from 'highs';
-import wasmUrl from 'highs/runtime?url';
-import { solveQuery, type HighsLike } from '#lib/core/solve.ts';
+import { solveQuery } from '#lib/core/solve.ts';
+import { lpWorkerRunner } from './lpWorkerRunner.ts';
 import type { SolveQuery } from '#lib/core/query.ts';
 import type { GameData } from '#lib/core/types.ts';
 
 export type WorkerRequest = { type: 'solve'; id: number; query: SolveQuery; dataUrl: string };
 export type WorkerResponse =
 	| { type: 'progress'; id: number; message: string }
+	| { type: 'snapshot'; id: number; result: Awaited<ReturnType<typeof solveQuery>> }
 	| { type: 'done'; id: number; result: Awaited<ReturnType<typeof solveQuery>> }
 	| { type: 'error'; id: number; message: string };
 
@@ -25,8 +25,7 @@ function loadData(url: string) {
 	return dataPromise;
 }
 
-const getHighs = () =>
-	highsLoader({ locateFile: (f: string) => (f.endsWith('.wasm') ? wasmUrl : f) }) as unknown as Promise<HighsLike>;
+const runner = lpWorkerRunner(() => new Worker(new URL('./lp.worker.ts', import.meta.url), { type: 'module' }));
 
 self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
 	const msg = ev.data;
@@ -34,8 +33,12 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
 	const post = (r: WorkerResponse) => (self as unknown as Worker).postMessage(r);
 	try {
 		const data = await loadData(msg.dataUrl);
-		const result = await solveQuery(data, msg.query, getHighs, (message) =>
-			post({ type: 'progress', id: msg.id, message })
+		const result = await solveQuery(
+			data,
+			msg.query,
+			runner,
+			(message) => post({ type: 'progress', id: msg.id, message }),
+			(snapshot) => post({ type: 'snapshot', id: msg.id, result: snapshot })
 		);
 		post({ type: 'done', id: msg.id, result });
 	} catch (e) {

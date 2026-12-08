@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeItem, normalizeSet, normalizeSpell, spellDamageLines, type RawItem } from './normalize';
+import { isGameMasterItem, normalizeItem, normalizeSet, normalizeSpell, spellDamageLines, type RawItem } from './normalize';
 
 // Trimmed copy of the DofusDB document for "Anneau du Comte Harebourg" (id 14077).
 const harebourgRing: RawItem = {
@@ -109,5 +109,16 @@ describe('spells', () => {
 		])!;
 		expect(sd.grades.map((g) => g.level)).toEqual([1, 66]);
 		expect(normalizeSpell({ id: 1, name: { fr: 'Soin' } }, 7, [])).toBeNull();
+	});
+});
+
+describe('game-master items', () => {
+	it('drops admin-only items and keeps event items with an admin fallback', () => {
+		expect(isGameMasterItem({ name: { en: "Gore Master's Ring (Gms Only)" }, criterions: 'PX=3|PX=5' })).toBe(true);
+		expect(isGameMasterItem({ name: { en: 'Animagi (GM)' } })).toBe(true);
+		expect(isGameMasterItem({ name: { en: 'Seal' }, criterions: 'PX=3|PX=5|PX=2' })).toBe(true);
+		expect(isGameMasterItem({ name: { en: 'Hat' }, criterions: '(Sc=994&SG=03&Sd<9)|PX=A' })).toBe(false);
+		expect(isGameMasterItem({ name: { en: 'Jiva Necklace' }, criterions: 'PN~Silaisie&BI=1' })).toBe(true);
+		expect(isGameMasterItem({ name: { en: 'Gelano' }, criterions: 'CA>200' })).toBe(false);
 	});
 });

@@ -8,13 +8,14 @@ import { dracoruneVariants } from './dracorune';
 import { evaluateBuild } from './evaluate';
 import { maxCopies, resolveItemStats } from './items';
 import { defaultQuery, type SolveQuery } from './query';
-import { solveQuery, type HighsLike } from './solve';
+import { solveQuery } from './solve';
+import { localRunner, type HighsInstance } from './highsRunner';
 import { fixtureData } from './test-fixtures';
 import { spellAtLevel } from './spells';
 import { SLOT_CAPACITY, type ItemVariant, type SlotKind } from './types';
 import type { StatKey } from './stats';
 
-const getHighs = () => highsLoader() as unknown as Promise<HighsLike>;
+const getHighs = localRunner(() => highsLoader() as unknown as Promise<HighsInstance>);
 
 function allVariants(allow: boolean): ItemVariant[] {
 	const out: ItemVariant[] = [];

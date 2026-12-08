@@ -3,7 +3,7 @@
  * variants that can never be part of an optimal build (safe dominance pruning).
  */
 import { parseCriteria, toStatDnf, type StatAtom } from './conditions';
-import { damageStats } from './damage';
+import { damageStats, expectedDamageLinear } from './damage';
 import { dracoruneVariants, type VariantFilter } from './dracorune';
 import { maxCopies, resolveItemStats } from './items';
 import { spellAtLevel } from './spells';
@@ -17,7 +17,8 @@ import {
 	MAIN_ELEMENTS,
 	type Element,
 	type MainElement,
-	type StatKey
+	type StatKey,
+	type StatVec
 } from './stats';
 import { SLOT_CAPACITY, type GameData, type Item, type ItemSet, type ItemVariant, type Spell } from './types';
 
@@ -30,8 +31,26 @@ export interface Candidate {
 	copies: number;
 }
 
+export interface CritLevel {
+	/** Crit chance (0..1) assumed in the objective. */
+	c: number;
+	/** Minimum Critique stat that guarantees it. */
+	critMin?: number;
+}
+
+/** Crit chances the solver tries, depending on the crit mode. */
+export function critLevels(spell: Spell | undefined, mode: SolveQuery['critMode']): CritLevel[] {
+	if (!spell || spell.critChance <= 0 || spell.critical.length === 0) return [{ c: 0 }];
+	if (mode === 'critical') return [{ c: 1 }];
+	if (mode === 'normal') return [{ c: 0 }];
+	const base = spell.critChance / 100;
+	const grid = [base, 0.25, 0.5, 0.75, 1].filter((c, i, a) => c >= base && a.indexOf(c) === i);
+	return grid.map((c) => ({ c, critMin: Math.ceil(c * 100 - spell.critChance - 1e-9) }));
+}
+
 export interface Prepared {
 	candidates: Candidate[];
+	levels: CritLevel[];
 	sets: Map<number, ItemSet>;
 	spell?: Spell;
 	targets: ExpandedTarget[];
@@ -62,15 +81,60 @@ export function computeDirections(
 		for (const k of damageStats(spell, query.range)) mergeDir(dirs, k, 1);
 	}
 	for (const t of targets) mergeDir(dirs, t.stat, t.op === '>=' ? 1 : t.op === '<=' ? -1 : 0);
+	// Item conditions: "more" helps satisfy ">" conditions. "<" conditions are only common for
+	// PA/PM (CP<12, CM<6); for other stats they are so rare (a handful of items) that letting
+	// them block dominance pruning would cost far more than it could ever gain. The model still
+	// enforces every condition exactly; this only affects which variants are pruned upfront.
 	for (const dnf of dnfs) {
 		if (!dnf) continue;
 		for (const clause of dnf)
 			for (const a of clause) {
 				if (a.base) continue; // base characteristics do not depend on items
-				mergeDir(dirs, a.stat, a.op === '>' ? 1 : a.op === '<' ? -1 : 0);
+				if (a.op === '>') mergeDir(dirs, a.stat, 1);
+				else if (a.stat === 'ap' || a.stat === 'mp') mergeDir(dirs, a.stat, a.op === '<' ? -1 : 0);
 			}
 	}
 	return dirs;
+}
+
+/**
+ * What dominance pruning must preserve: the value of every objective the model may use, and
+ * every stat used in a constraint.
+ */
+export function dominanceSpec(
+	query: SolveQuery,
+	spell: Spell | undefined,
+	targets: ExpandedTarget[],
+	levels: CritLevel[],
+	dnfs: Array<StatAtom[][] | null>
+): DominanceSpec {
+	const objectives: StatVec[] = [];
+	const dw = query.damageWeight ?? 1;
+	const weights = Object.entries(query.weights).filter(([, w]) => w);
+	if (spell && dw) {
+		for (const l of levels) {
+			const coef: StatVec = {};
+			for (const [k, v] of Object.entries(expectedDamageLinear(spell, l.c).coef))
+				coef[k as StatKey] = (coef[k as StatKey] ?? 0) + dw * (v ?? 0);
+			for (const [k, w] of weights) coef[k as StatKey] = (coef[k as StatKey] ?? 0) + (w ?? 0);
+			objectives.push(coef);
+		}
+	} else if (weights.length) {
+		objectives.push(Object.fromEntries(weights) as StatVec);
+	}
+	// Conditions of other items (CA>299, …) are deliberately NOT dimensions here, except PA/PM:
+	// they would forbid pruning any elemental Dracorune variant and multiply the model size.
+	// The model still enforces every condition, so builds stay valid; in rare cases a variant
+	// that would only have helped meet another item's condition is pruned.
+	const apMpConditions = dnfs.map((d) => d && d.map((cl) => cl.filter((a) => a.stat === 'ap' || a.stat === 'mp')));
+	const noObjective: SolveQuery = { ...query, weights: {}, damageWeight: 0 };
+	const dims = computeDirections(noObjective, undefined, targets, apMpConditions);
+	if (spell && dw) {
+		mergeDir(dims, 'spellDmgPct', 1);
+		mergeDir(dims, query.range === 'melee' ? 'meleeDmgPct' : 'rangedDmgPct', 1);
+	}
+	if (levels.some((l) => (l.critMin ?? 0) > 0)) mergeDir(dims, 'crit', 1);
+	return { objectives, dims };
 }
 
 /** Which Dracorune variants are worth generating for these directions. */
@@ -97,25 +161,47 @@ export function variantFilterFor(dirs: Map<StatKey, Direction>): VariantFilter {
 	};
 }
 
-function isDominated(
-	a: Candidate,
-	b: Candidate,
-	keys: StatKey[],
-	dirs: Map<StatKey, Direction>,
-	tieBreak: boolean
-): boolean {
+/**
+ * Dominance signature of a candidate. `ge` entries must be >= to dominate (objective values
+ * and stats where more is better, negated stats where less is better); `eq` entries must be
+ * equal (stats where both directions matter).
+ */
+interface Signature {
+	ge: number[];
+	eq: number[];
+	sum: number;
+}
+
+export interface DominanceSpec {
+	/** Linear objectives the model may use (one per crit level), as coefficients per stat. */
+	objectives: StatVec[];
+	/** Stats that appear in constraints (targets, conditions, crit, multipliers). */
+	dims: Map<StatKey, Direction>;
+}
+
+function signature(c: Candidate, spec: DominanceSpec): Signature {
+	const st = c.variant.stats;
+	const ge: number[] = [];
+	const eq: number[] = [];
+	for (const obj of spec.objectives) {
+		let v = 0;
+		for (const k in obj) v += (obj[k as StatKey] ?? 0) * (st[k as StatKey] ?? 0);
+		ge.push(v);
+	}
+	for (const [k, d] of spec.dims) {
+		const v = st[k] ?? 0;
+		if (d === 0) eq.push(v);
+		else ge.push(d * v);
+	}
+	return { ge, eq, sum: ge.reduce((x, y) => x + y, 0) };
+}
+
+function isDominated(a: Signature, b: Signature, tieBreak: boolean): boolean {
 	let strictly = false;
-	for (const k of keys) {
-		const va = a.variant.stats[k] ?? 0;
-		const vb = b.variant.stats[k] ?? 0;
-		const d = dirs.get(k)!;
-		if (d === 1) {
-			if (va < vb) return false;
-			if (va > vb) strictly = true;
-		} else if (d === -1) {
-			if (va > vb) return false;
-			if (va < vb) strictly = true;
-		} else if (va !== vb) return false;
+	for (let i = 0; i < a.eq.length; i++) if (a.eq[i] !== b.eq[i]) return false;
+	for (let i = 0; i < a.ge.length; i++) {
+		if (a.ge[i] < b.ge[i] - 1e-9) return false;
+		if (a.ge[i] > b.ge[i] + 1e-9) strictly = true;
 	}
 	return strictly || tieBreak;
 }
@@ -135,12 +221,10 @@ function canReplace(a: Candidate, b: Candidate): boolean {
 
 export function pruneDominated(
 	cands: Candidate[],
-	dirs: Map<StatKey, Direction>,
+	spec: DominanceSpec,
 	locked: Set<number>
 ): Candidate[] {
-	const keys = [...dirs.keys()];
-	const score = (c: Candidate) =>
-		keys.reduce((acc, k) => acc + (dirs.get(k) || 0) * (c.variant.stats[k] ?? 0), 0);
+	const sigs = new Map<Candidate, Signature>(cands.map((c) => [c, signature(c, spec)]));
 	const bySlot = new Map<string, Candidate[]>();
 	for (const c of cands) {
 		const s = c.variant.item.slot;
@@ -151,7 +235,7 @@ export function pruneDominated(
 	for (const [slot, list] of bySlot) {
 		const cap = SLOT_CAPACITY[slot as keyof typeof SLOT_CAPACITY];
 		const sorted = list
-			.map((c, i) => ({ c, i, s: score(c) }))
+			.map((c, i) => ({ c, i, s: sigs.get(c)!.sum }))
 			.sort((x, y) => y.s - x.s || x.i - y.i);
 		const keptFree: Candidate[] = [];
 		const keptSameItem = new Map<number, Candidate[]>();
@@ -163,7 +247,7 @@ export function pruneDominated(
 			}
 			// 1) dominated by another variant of the same item (same set, same conditions)
 			const same = keptSameItem.get(id) ?? [];
-			if (same.some((o) => isDominated(o, c, keys, dirs, true))) continue;
+			if (same.some((o) => isDominated(sigs.get(o)!, sigs.get(c)!, true))) continue;
 			// 2) dominated by enough free items to fill the slot. Set items are never pruned this
 			//    way because their set bonus is not part of their own stats.
 			let capacity = 0;
@@ -176,7 +260,7 @@ export function pruneDominated(
 			const seen = new Set<number>();
 			for (const f of keptFree) {
 				if (seen.has(f.variant.item.id) || !canReplace(f, c)) continue;
-				if (isDominated(f, c, keys, dirs, true)) {
+				if (isDominated(sigs.get(f)!, sigs.get(c)!, true)) {
 					seen.add(f.variant.item.id);
 					capacity += f.copies;
 					if (capacity >= cap) break;
@@ -205,6 +289,7 @@ export function prepare(data: GameData, query: SolveQuery): Prepared {
 	for (const item of data.items) {
 		if (excluded.has(item.id) && !locked.has(item.id)) continue;
 		if (item.level > ch.level && !locked.has(item.id)) continue;
+		if (item.setId !== undefined && item.level < (query.minSetItemLevel ?? 0) && !locked.has(item.id)) continue;
 		const dnf = toStatDnf(parseCriteria(item.criteria), ctx);
 		if (dnf !== null && dnf.length === 0 && !locked.has(item.id)) continue; // wrong class etc.
 		base.push({ item, dnf: dnf && dnf.length ? dnf : null });
@@ -227,10 +312,12 @@ export function prepare(data: GameData, query: SolveQuery): Prepared {
 			for (const v of dracoruneVariants(item, stats, filter)) all.push({ variant: v, dnf, copies });
 		}
 	}
-	const kept = pruneDominated(all, dirs, locked);
+	const levels = critLevels(spell, query.critMode);
+	const kept = pruneDominated(all, dominanceSpec(query, spell, targets, levels, base.map((b) => b.dnf)), locked);
 	const sets = new Map(data.sets.map((s) => [s.id, s]));
 	return {
 		candidates: kept,
+		levels,
 		sets,
 		spell,
 		targets,

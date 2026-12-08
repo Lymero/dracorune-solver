@@ -139,6 +139,14 @@ export function applyEbene(stats: StatVec): StatVec | null {
 	return out;
 }
 
+/**
+ * Dracorunes are applied in smithmagic workshops, so only items that have a smithmagic job can
+ * receive one: no Dofus/trophies/prysmaradites, pets/mounts or shields.
+ */
+export function canDraconize(item: Item): boolean {
+	return item.slot !== 'dofus' && item.slot !== 'pet' && item.slot !== 'shield';
+}
+
 export interface VariantFilter {
 	/** Elements an elemental rune may convert INTO (default: all). */
 	elementTargets?: readonly MainElement[];
@@ -162,7 +170,7 @@ export function dracoruneVariants(
 	stats: StatVec,
 	filter: VariantFilter = {}
 ): ItemVariant[] {
-	if (item.noDracorune) return [];
+	if (item.noDracorune || !canDraconize(item)) return [];
 	const out: ItemVariant[] = [];
 	const elementTargets = filter.elementTargets ?? MAIN_ELEMENTS;
 	const resTargets = filter.resTargets ?? ELEMENTS;

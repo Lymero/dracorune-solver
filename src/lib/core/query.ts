@@ -33,7 +33,13 @@ export interface SolveQuery {
 	excludedItems: number[];
 	/** Number of alternative builds to compute after the best one. */
 	alternatives: number;
-	/** Per-solve time limit in seconds. */
+	/**
+	 * Set items below this level are ignored (set items cannot be pruned by dominance because of
+	 * their set bonus, so low-level sets would otherwise bloat the model). Set-less items are
+	 * always considered.
+	 */
+	minSetItemLevel?: number;
+	/** Total time budget in seconds (the best build found so far is returned when it runs out). */
 	timeLimit?: number;
 }
 

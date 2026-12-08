@@ -117,6 +117,19 @@ export function effectToLine(e: RawEffect, ops: EffectOperators): StatLine | nul
 	return { stat, min: Math.min(a, b), max: Math.max(a, b) };
 }
 
+/**
+ * Items no player can use: game-master-only ones (admin-rights criterion, or tagged GM in the
+ * English name) and items reserved to one named character or one map.
+ */
+export function isGameMasterItem(raw: { name?: { en?: string }; criterions?: string }): boolean {
+	if (raw.criterions) {
+		// unusable when every alternative needs admin rights, a character name or a map
+		const alts = raw.criterions.split('|');
+		if (alts.every((a) => /(^|[&(])(PX[=~]|PN[=~]|Pm=)/.test(a))) return true;
+	}
+	return /\(GMs?( Only)?\)|^GM |\bGM$/i.test(raw.name?.en ?? '');
+}
+
 export function normalizeItem(
 	raw: RawItem,
 	superTypeOf: Map<number, number>,
@@ -125,7 +138,7 @@ export function normalizeItem(
 ): Item | null {
 	const superType = superTypeOf.get(raw.typeId);
 	const slot = superType !== undefined ? SUPER_TYPE_SLOT[superType] : undefined;
-	if (!slot || raw.etheral) return null;
+	if (!slot || raw.etheral || isGameMasterItem(raw)) return null;
 	const lines = raw.effects.map((e) => effectToLine(e, ops)).filter((l): l is StatLine => !!l);
 	const item: Item = {
 		id: raw.id,

@@ -84,8 +84,6 @@
 
 	function cancel() {
 		cancelSolve();
-		solving = false;
-		progress = '';
 	}
 
 	async function share() {
@@ -273,7 +271,7 @@
 					</label>
 					<label class="small">
 						{t.timeLimit}
-						<input type="number" min="1" max="300" bind:value={query.timeLimit} />
+						<input type="number" min="3" max="600" bind:value={query.timeLimit} />
 					</label>
 				</div>
 				<span class="sub">{t.lockedItems}</span>

@@ -120,6 +120,13 @@ describe('variant generation', () => {
 		expect(dracoruneVariants(it_, { strength: 50 })).toEqual([]);
 	});
 
+	it('only applies to items with a smithmagic job', () => {
+		expect(dracoruneVariants(item(1, 'dofus', []), { strength: 50 })).toEqual([]);
+		expect(dracoruneVariants(item(1, 'pet', []), { strength: 50 })).toEqual([]);
+		expect(dracoruneVariants(item(1, 'shield', []), { strength: 50 })).toEqual([]);
+		expect(dracoruneVariants(item(1, 'hat', []), { strength: 50 }).length).toBeGreaterThan(0);
+	});
+
 	it('filters targets', () => {
 		const it_ = item(1, 'ring', []);
 		const vs = dracoruneVariants(it_, { strength: 50, earthResPct: 5 }, { elementTargets: ['air'], resTargets: [], ebene: false });
