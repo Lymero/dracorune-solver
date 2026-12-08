@@ -142,6 +142,7 @@ async function main() {
 		],
 		'items'
 	);
+	if (sets.length === 0) throw new Error('aucune panoplie lue : le format de DofusDB a-t-il changé ?');
 	const items = rawItems
 		.map((r) => normalizeItem(r, superTypeOf, setNames, ops))
 		.filter((i) => !!i)
@@ -158,6 +159,7 @@ async function main() {
 		select('id', 'shortName'),
 		'breeds'
 	);
+	if (usedSets.length === 0) throw new Error('aucune panoplie liée aux objets : le format de DofusDB a-t-il changé ?');
 	const breeds = rawBreeds.map(normalizeBreed).sort((a, b) => a.id - b.id);
 
 	console.log('6/6 Sorts');

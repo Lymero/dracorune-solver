@@ -46,7 +46,8 @@ export interface RawItem {
 export interface RawItemSet {
 	id: number;
 	name: RawText;
-	items: number[];
+	/** DofusDB returns full item documents here; plain ids are accepted too. */
+	items: Array<number | { id: number }>;
 	effects: Array<Array<{ from: number; to?: number; characteristic: number; effectId: number }>>;
 	isCosmetic?: boolean;
 }
@@ -155,9 +156,10 @@ export function normalizeSet(raw: RawItemSet, ops: EffectOperators): ItemSet | n
 		}
 		return v;
 	});
+	const items = raw.items.map((i) => (typeof i === 'number' ? i : i.id));
 	// bonuses[k] must exist for k = 0..items.length
-	while (bonuses.length < raw.items.length + 1) bonuses.push(bonuses[bonuses.length - 1] ?? {});
-	return { id: raw.id, name: text(raw.name), items: raw.items, bonuses };
+	while (bonuses.length < items.length + 1) bonuses.push(bonuses[bonuses.length - 1] ?? {});
+	return { id: raw.id, name: text(raw.name), items, bonuses };
 }
 
 /** effectId -> element, for spell damage ("dommages") and life steal ("vol") effects. */

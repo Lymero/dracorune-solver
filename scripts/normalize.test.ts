@@ -69,6 +69,14 @@ describe('normalizeSet', () => {
 		expect(s.bonuses[1]).toEqual({ vitality: 300, range: 1 });
 		expect(s.bonuses[3]).toEqual({ vitality: 300, range: 1 });
 	});
+
+	it('accepts item documents instead of ids (DofusDB format)', () => {
+		const s = normalizeSet(
+			{ id: 1, name: { fr: 'Panoplie' }, items: [{ id: 2411 }, { id: 2414 }], effects: [[], []] },
+			ops
+		)!;
+		expect(s.items).toEqual([2411, 2414]);
+	});
 });
 
 describe('spells', () => {
