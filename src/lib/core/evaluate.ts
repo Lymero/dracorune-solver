@@ -1,0 +1,94 @@
+/** Exact evaluation of a build: totals with set bonuses, conditions, targets and damage. */
+import {
+	allocationStats,
+	allocationTotalCost,
+	nakedStats,
+	statPoints,
+	type CharacterBase
+} from './character';
+import { checkDnf, parseCriteria, toStatDnf } from './conditions';
+import { spellDamage, type RangeKind, type SpellDamageResult } from './damage';
+import { setBonus } from './items';
+import { expandTargets, type Target } from './query';
+import { CHARACTERISTICS, addInto, type Characteristic, type StatKey, type StatVec } from './stats';
+import type { ItemSet, ItemVariant, Spell } from './types';
+
+export interface TargetReport {
+	stat: StatKey;
+	op: Target['op'];
+	value: number;
+	actual: number;
+	met: boolean;
+	source: number;
+}
+
+export interface BuildEvaluation {
+	total: StatVec;
+	setCounts: Array<{ set: ItemSet; count: number; bonus: StatVec }>;
+	allocation: Partial<Record<Characteristic, number>>;
+	pointsUsed: number;
+	pointsAvailable: number;
+	unmetConditions: number[]; // item ids
+	targets: TargetReport[];
+	damage?: SpellDamageResult;
+}
+
+export function evaluateBuild(
+	variants: ItemVariant[],
+	sets: Map<number, ItemSet>,
+	character: CharacterBase,
+	allocation: Partial<Record<Characteristic, number>>,
+	targets: Target[],
+	spell: Spell | undefined,
+	range: RangeKind
+): BuildEvaluation {
+	const total: StatVec = {};
+	const baseChars: StatVec = {};
+	addInto(total, nakedStats(character.level, character.scrolls));
+	addInto(total, allocationStats(allocation));
+	for (const c of CHARACTERISTICS) baseChars[c] = total[c] ?? 0;
+
+	const counts = new Map<number, Set<number>>();
+	for (const v of variants) {
+		addInto(total, v.stats);
+		const sid = v.item.setId;
+		if (sid !== undefined) {
+			if (!counts.has(sid)) counts.set(sid, new Set());
+			counts.get(sid)!.add(v.item.id);
+		}
+	}
+	const setCounts: BuildEvaluation['setCounts'] = [];
+	for (const [sid, ids] of counts) {
+		const set = sets.get(sid);
+		if (!set) continue;
+		const bonus = setBonus(set, ids.size);
+		addInto(total, bonus);
+		setCounts.push({ set, count: ids.size, bonus });
+	}
+
+	const ctx = { level: character.level, breedId: character.breedId };
+	const unmet: number[] = [];
+	for (const v of variants) {
+		const dnf = toStatDnf(parseCriteria(v.item.criteria), ctx);
+		const ok = checkDnf(dnf, (stat, base) => (base ? (baseChars[stat] ?? 0) : (total[stat] ?? 0)));
+		if (!ok && !unmet.includes(v.item.id)) unmet.push(v.item.id);
+	}
+
+	const reports: TargetReport[] = expandTargets(targets).map((t) => {
+		const actual = total[t.stat] ?? 0;
+		const met =
+			t.op === '>=' ? actual >= t.value : t.op === '<=' ? actual <= t.value : actual === t.value;
+		return { stat: t.stat, op: t.op, value: t.value, actual, met, source: t.source };
+	});
+
+	return {
+		total,
+		setCounts,
+		allocation,
+		pointsUsed: allocationTotalCost(allocation),
+		pointsAvailable: statPoints(character.level),
+		unmetConditions: unmet,
+		targets: reports,
+		damage: spell ? spellDamage(spell, total, { range }) : undefined
+	};
+}
