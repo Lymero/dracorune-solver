@@ -165,14 +165,20 @@ export const canCrit = (spell: Spell) => spell.critChance > 0 && spell.critical.
  * assumed to crit with that chance instead (crit modes "normal" = 0 and "critical" = 1).
  */
 export interface CritLevel {
+	/** Enforced in the model: Critique >= critMin. */
 	critMin: number;
+	/**
+	 * Critique assumed for the crit chances when higher than critMin, e.g. because a target
+	 * already asks for "Critique >= 89" (not enforced again here: the target does that).
+	 */
+	assumed?: number;
 	fixed?: number;
 }
 
 export function critAt(spell: Spell, level: CritLevel): number {
 	if (!canCrit(spell)) return 0;
 	if (level.fixed !== undefined) return level.fixed;
-	return Math.min(1, (spell.critChance + level.critMin) / 100);
+	return Math.min(1, (spell.critChance + Math.max(level.critMin, level.assumed ?? 0)) / 100);
 }
 
 export function comboDamage(combo: Combo, stats: StatVec, opts: DamageOptions): ComboDamage {
@@ -203,7 +209,12 @@ export function comboDamageStats(combo: Combo, range: RangeKind): StatKey[] {
 }
 
 /** Crit levels the solver tries for a combo, depending on the crit mode. */
-export function critLevels(combo: Combo | undefined, mode: 'expected' | 'normal' | 'critical'): CritLevel[] {
+export function critLevels(
+	combo: Combo | undefined,
+	mode: 'expected' | 'normal' | 'critical',
+	/** Critique the targets already require (levels below it are pointless). */
+	floor = 0
+): CritLevel[] {
 	const critting = (combo ?? []).filter(({ spell }) => canCrit(spell));
 	if (!critting.length) return [{ critMin: 0 }];
 	if (mode === 'critical') return [{ critMin: 0, fixed: 1 }];
@@ -214,10 +225,12 @@ export function critLevels(combo: Combo | undefined, mode: 'expected' | 'normal'
 			const m = Math.ceil(c * 100 - spell.critChance - 1e-9);
 			if (m > 0) mins.add(m);
 		}
-	let list = [...mins].sort((a, b) => a - b);
+	let list = [...mins].filter((m) => m === 0 || m > floor).sort((a, b) => a - b);
+	// all spells already crit every time at the floor: one level is enough
+	if (critting.every(({ spell }) => spell.critChance + floor >= 100)) list = [0];
 	if (list.length > 6) {
 		const last = list.length - 1;
 		list = [...new Set([0, 1, 2, 3, 4, 5].map((i) => list[Math.round((i * last) / 5)]))];
 	}
-	return list.map((critMin) => ({ critMin }));
+	return list.map((critMin) => (critMin === 0 && floor > 0 ? { critMin, assumed: floor } : { critMin }));
 }

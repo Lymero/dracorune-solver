@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { allocationCost, nakedStats, statPoints, valueForPoints } from './character';
 import { checkDnf, parseCriteria, toStatDnf } from './conditions';
-import { evalLinear, expectedDamageLinear, lineHit, spellDamage } from './damage';
+import { critAt, critLevels, evalLinear, expectedDamageLinear, lineHit, spellDamage } from './damage';
 import { evaluateBuild } from './evaluate';
 import { resolveItemStats, rollLine, setBonus } from './items';
 import { airSpell, fixtureItems, fixtureSets, multiSpell } from './test-fixtures';
@@ -150,5 +150,19 @@ describe('items and sets', () => {
 		// Dofus 30 needs CA>150: 100 (scroll) + 40 (boots) = 140 -> unmet
 		expect(ev.unmetConditions).toEqual([30]);
 		expect(ev.targets[0].met).toBe(true);
+	});
+});
+
+describe('crit levels', () => {
+	const combo = [{ spell: airSpell, casts: 1 }]; // base crit 15 %
+	it('tries a grid of Critique thresholds', () => {
+		expect(critLevels(combo, 'expected').map((l) => l.critMin)).toEqual([0, 10, 35, 60, 85]);
+	});
+	it('uses a Critique target as the floor of the assumed crit chance', () => {
+		const levels = critLevels(combo, 'expected', 50);
+		expect(levels).toEqual([{ critMin: 0, assumed: 50 }, { critMin: 60 }, { critMin: 85 }]);
+		expect(critAt(airSpell, levels[0])).toBeCloseTo(0.65, 9);
+		// 15 + 85 >= 100: one level is enough
+		expect(critLevels(combo, 'expected', 85)).toEqual([{ critMin: 0, assumed: 85 }]);
 	});
 });

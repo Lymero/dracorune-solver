@@ -318,7 +318,9 @@ export function prepare(data: GameData, query: SolveQuery): Prepared {
 			for (const v of dracoruneVariants(item, stats, filter)) all.push({ variant: v, dnf, copies });
 		}
 	}
-	const levels = critLevels(combo, query.critMode);
+	// Critique a target already requires: crit chances are estimated from at least that.
+	const critFloor = Math.max(0, ...targets.filter((t) => t.stat === 'crit' && t.op !== '<=').map((t) => t.value));
+	const levels = critLevels(combo, query.critMode, critFloor);
 	const kept = pruneDominated(all, dominanceSpec(query, combo, targets, levels, base.map((b) => b.dnf)), locked);
 	const sets = new Map(data.sets.map((s) => [s.id, s]));
 	return {
