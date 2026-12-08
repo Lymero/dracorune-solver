@@ -3,7 +3,7 @@
  * variants that can never be part of an optimal build (safe dominance pruning).
  */
 import { parseCriteria, toStatDnf, type StatAtom } from './conditions';
-import { damageStats, expectedDamageLinear } from './damage';
+import { comboDamageStats, comboLinear, critLevels, type Combo, type CritLevel } from './damage';
 import { dracoruneVariants, type VariantFilter } from './dracorune';
 import { maxCopies, resolveItemStats } from './items';
 import { spellAtLevel } from './spells';
@@ -31,28 +31,15 @@ export interface Candidate {
 	copies: number;
 }
 
-export interface CritLevel {
-	/** Crit chance (0..1) assumed in the objective. */
-	c: number;
-	/** Minimum Critique stat that guarantees it. */
-	critMin?: number;
-}
-
-/** Crit chances the solver tries, depending on the crit mode. */
-export function critLevels(spell: Spell | undefined, mode: SolveQuery['critMode']): CritLevel[] {
-	if (!spell || spell.critChance <= 0 || spell.critical.length === 0) return [{ c: 0 }];
-	if (mode === 'critical') return [{ c: 1 }];
-	if (mode === 'normal') return [{ c: 0 }];
-	const base = spell.critChance / 100;
-	const grid = [base, 0.25, 0.5, 0.75, 1].filter((c, i, a) => c >= base && a.indexOf(c) === i);
-	return grid.map((c) => ({ c, critMin: Math.ceil(c * 100 - spell.critChance - 1e-9) }));
-}
+export type { CritLevel } from './damage';
+export { critLevels } from './damage';
 
 export interface Prepared {
 	candidates: Candidate[];
 	levels: CritLevel[];
 	sets: Map<number, ItemSet>;
-	spell?: Spell;
+	/** Spells whose damage is maximized (with their casts); undefined when none. */
+	combo?: Combo;
 	targets: ExpandedTarget[];
 	/** Stats that matter for the objective/targets/conditions, with their direction. */
 	directions: Map<StatKey, Direction>;
@@ -68,7 +55,7 @@ function mergeDir(map: Map<StatKey, Direction>, k: StatKey, d: Direction) {
 
 export function computeDirections(
 	query: SolveQuery,
-	spell: Spell | undefined,
+	combo: Combo | undefined,
 	targets: ExpandedTarget[],
 	dnfs: Iterable<StatAtom[][] | null>
 ): Map<StatKey, Direction> {
@@ -77,8 +64,8 @@ export function computeDirections(
 		if (!w) continue;
 		mergeDir(dirs, k as StatKey, w > 0 ? 1 : -1);
 	}
-	if (spell && (query.damageWeight ?? 1) !== 0) {
-		for (const k of damageStats(spell, query.range)) mergeDir(dirs, k, 1);
+	if (combo && (query.damageWeight ?? 1) !== 0) {
+		for (const k of comboDamageStats(combo, query.range)) mergeDir(dirs, k, 1);
 	}
 	for (const t of targets) mergeDir(dirs, t.stat, t.op === '>=' ? 1 : t.op === '<=' ? -1 : 0);
 	// Item conditions: "more" helps satisfy ">" conditions. "<" conditions are only common for
@@ -103,7 +90,7 @@ export function computeDirections(
  */
 export function dominanceSpec(
 	query: SolveQuery,
-	spell: Spell | undefined,
+	combo: Combo | undefined,
 	targets: ExpandedTarget[],
 	levels: CritLevel[],
 	dnfs: Array<StatAtom[][] | null>
@@ -111,10 +98,10 @@ export function dominanceSpec(
 	const objectives: StatVec[] = [];
 	const dw = query.damageWeight ?? 1;
 	const weights = Object.entries(query.weights).filter(([, w]) => w);
-	if (spell && dw) {
+	if (combo && dw) {
 		for (const l of levels) {
 			const coef: StatVec = {};
-			for (const [k, v] of Object.entries(expectedDamageLinear(spell, l.c).coef))
+			for (const [k, v] of Object.entries(comboLinear(combo, l).coef))
 				coef[k as StatKey] = (coef[k as StatKey] ?? 0) + dw * (v ?? 0);
 			for (const [k, w] of weights) coef[k as StatKey] = (coef[k as StatKey] ?? 0) + (w ?? 0);
 			objectives.push(coef);
@@ -129,7 +116,7 @@ export function dominanceSpec(
 	const apMpConditions = dnfs.map((d) => d && d.map((cl) => cl.filter((a) => a.stat === 'ap' || a.stat === 'mp')));
 	const noObjective: SolveQuery = { ...query, weights: {}, damageWeight: 0 };
 	const dims = computeDirections(noObjective, undefined, targets, apMpConditions);
-	if (spell && dw) {
+	if (combo && dw) {
 		mergeDir(dims, 'spellDmgPct', 1);
 		mergeDir(dims, query.range === 'melee' ? 'meleeDmgPct' : 'rangedDmgPct', 1);
 	}
@@ -276,13 +263,32 @@ export function pruneDominated(
 	return out;
 }
 
+/** The spells to maximize: query.combo, or query.spellId cast once. Unknown spells are skipped. */
+export function resolveCombo(data: GameData, query: SolveQuery): Combo | undefined {
+	const wanted = query.combo?.length
+		? query.combo.filter((e) => e.casts > 0)
+		: query.spellId !== undefined
+			? [{ spellId: query.spellId, casts: 1 }]
+			: [];
+	const combo: Combo = [];
+	for (const { spellId, casts } of wanted) {
+		const sd = data.spells.find((s) => s.id === spellId);
+		const spell = sd ? spellAtLevel(sd, query.character.level) : undefined;
+		if (spell) combo.push({ spell, casts });
+	}
+	return combo.length ? combo : undefined;
+}
+
+/** True when the query asks for spell damage. */
+export const wantsDamage = (query: SolveQuery) =>
+	!!(query.combo?.some((e) => e.casts > 0) || query.spellId !== undefined);
+
 export function prepare(data: GameData, query: SolveQuery): Prepared {
 	const ch = query.character;
 	const ctx = { level: ch.level, breedId: ch.breedId };
 	const excluded = new Set(query.excludedItems);
 	const locked = new Set(query.lockedItems);
-	const spellData = query.spellId !== undefined ? data.spells.find((s) => s.id === query.spellId) : undefined;
-	const spell = spellData ? spellAtLevel(spellData, ch.level) : undefined;
+	const combo = resolveCombo(data, query);
 	const targets = expandTargets(query.targets);
 
 	const base: Array<{ item: Item; dnf: StatAtom[][] | null }> = [];
@@ -297,7 +303,7 @@ export function prepare(data: GameData, query: SolveQuery): Prepared {
 
 	const dirs = computeDirections(
 		query,
-		spell,
+		combo,
 		targets,
 		base.map((b) => b.dnf)
 	);
@@ -312,14 +318,14 @@ export function prepare(data: GameData, query: SolveQuery): Prepared {
 			for (const v of dracoruneVariants(item, stats, filter)) all.push({ variant: v, dnf, copies });
 		}
 	}
-	const levels = critLevels(spell, query.critMode);
-	const kept = pruneDominated(all, dominanceSpec(query, spell, targets, levels, base.map((b) => b.dnf)), locked);
+	const levels = critLevels(combo, query.critMode);
+	const kept = pruneDominated(all, dominanceSpec(query, combo, targets, levels, base.map((b) => b.dnf)), locked);
 	const sets = new Map(data.sets.map((s) => [s.id, s]));
 	return {
 		candidates: kept,
 		levels,
 		sets,
-		spell,
+		combo,
 		targets,
 		directions: dirs,
 		removedByDominance: all.length - kept.length,

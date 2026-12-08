@@ -7,11 +7,11 @@ import {
 	type CharacterBase
 } from './character';
 import { checkDnf, parseCriteria, toStatDnf } from './conditions';
-import { spellDamage, type RangeKind, type SpellDamageResult } from './damage';
+import { comboDamage, type Combo, type ComboDamage, type RangeKind } from './damage';
 import { setBonus } from './items';
 import { expandTargets, type Target } from './query';
 import { CHARACTERISTICS, addInto, type Characteristic, type StatKey, type StatVec } from './stats';
-import type { ItemSet, ItemVariant, Spell } from './types';
+import type { ItemSet, ItemVariant } from './types';
 
 export interface TargetReport {
 	stat: StatKey;
@@ -30,7 +30,7 @@ export interface BuildEvaluation {
 	pointsAvailable: number;
 	unmetConditions: number[]; // item ids
 	targets: TargetReport[];
-	damage?: SpellDamageResult;
+	damage?: ComboDamage;
 }
 
 export function evaluateBuild(
@@ -39,7 +39,7 @@ export function evaluateBuild(
 	character: CharacterBase,
 	allocation: Partial<Record<Characteristic, number>>,
 	targets: Target[],
-	spell: Spell | undefined,
+	combo: Combo | undefined,
 	range: RangeKind
 ): BuildEvaluation {
 	const total: StatVec = {};
@@ -89,6 +89,6 @@ export function evaluateBuild(
 		pointsAvailable: statPoints(character.level),
 		unmetConditions: unmet,
 		targets: reports,
-		damage: spell ? spellDamage(spell, total, { range }) : undefined
+		damage: combo ? comboDamage(combo, total, { range }) : undefined
 	};
 }

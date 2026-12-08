@@ -12,15 +12,16 @@ import { defaultQuery, type SolveQuery } from './query';
 import { solveQuery } from './solve';
 import { localRunner, type HighsInstance } from './highsRunner';
 import { fixtureData } from './test-fixtures';
-import { spellAtLevel } from './spells';
+import { resolveCombo } from './prepare';
 import { SLOT_CAPACITY, type ItemVariant, type SlotKind } from './types';
 import type { StatKey } from './stats';
 
 const getHighs = localRunner(() => highsLoader() as unknown as Promise<HighsInstance>);
 
-function allVariants(allow: boolean): ItemVariant[] {
+function allVariants(allow: boolean, excluded: number[] = []): ItemVariant[] {
 	const out: ItemVariant[] = [];
 	for (const item of fixtureData.items) {
+		if (excluded.includes(item.id)) continue;
 		const stats = resolveItemStats(item, 'max');
 		out.push({ item, key: String(item.id), stats });
 		if (allow) out.push(...dracoruneVariants(item, stats));
@@ -74,12 +75,11 @@ function exoPlacements(build: ItemVariant[], exos: ExoOffer[]): ItemVariant[][] 
 }
 
 function bruteForce(query: SolveQuery) {
-	const vs = allVariants(query.allowDracorunes);
+	const vs = allVariants(query.allowDracorunes, query.excludedItems);
 	const slots = [...new Set(vs.map((v) => v.item.slot))];
 	const options = slots.map((s) => slotOptions(vs, s));
 	const sets = new Map(fixtureData.sets.map((s) => [s.id, s]));
-	const sd = fixtureData.spells.find((s) => s.id === query.spellId);
-	const spell = sd ? spellAtLevel(sd, query.character.level) : undefined;
+	const spell = resolveCombo(fixtureData, query);
 	let best = -Infinity;
 	let bestAp = -Infinity;
 	const rec = (i: number, cur: ItemVariant[]) => {
@@ -141,6 +141,27 @@ describe('solver vs brute force', () => {
 		const res = await solveQuery(fixtureData, q, getHighs);
 		const bf = bruteForce(q);
 		expect(res.builds[0].score).toBeCloseTo(bf.best, 6);
+	});
+
+	it('maximizes a combo of spells with their casts (within flooring error)', async () => {
+		const q = baseQuery({
+			combo: [
+				{ spellId: 900, casts: 2 },
+				{ spellId: 901, casts: 1 }
+			],
+			targets: [{ stat: 'ap', op: '>=', value: 8 }],
+			// Dofus 30 needs Agilité > 150: a known limit of the pruning (README) would show here
+			excludedItems: [30]
+		});
+		const res = await solveQuery(fixtureData, q, getHighs);
+		const bf = bruteForce(q);
+		expect(res.status).toBe('optimal');
+		const dmg = res.builds[0].evaluation.damage!;
+		expect(dmg.spells.map((x) => [x.spell.id, x.casts])).toEqual([[900, 2], [901, 1]]);
+		expect(dmg.expected).toBeCloseTo(2 * dmg.spells[0].result.expected + dmg.spells[1].result.expected, 9);
+		// 2 casts x (1 line normal + 1 line crit) + 4 lines: a few points of flooring at most
+		expect(res.builds[0].score).toBeGreaterThanOrEqual(bf.best - 8);
+		expect(res.builds[0].score).toBeLessThanOrEqual(bf.best + 1e-9);
 	});
 
 	it('maximizes multi-element spell damage (within flooring error)', async () => {

@@ -14,12 +14,12 @@
 import { CHARACTERISTICS, type Characteristic, type StatKey } from './stats';
 import { COST_TIERS } from './character';
 import { checkDnf } from './conditions';
-import { critChance, evalLinear, expectedDamageLinear } from './damage';
+import { comboPreMultiplier } from './damage';
 import { evaluateBuild, type BuildEvaluation } from './evaluate';
 import type { LpRun, LpRunner } from './highsRunner';
 import { assignExos } from './exo';
 import { buildModel, type BuiltModel, type ModelOptions, type TaylorPoint } from './model';
-import { prepare, type CritLevel, type Prepared } from './prepare';
+import { prepare, wantsDamage, type CritLevel, type Prepared } from './prepare';
 import type { SolveQuery } from './query';
 import { SLOT_KINDS, type GameData, type ItemVariant, type SlotKind } from './types';
 
@@ -184,7 +184,7 @@ export async function solveQuery(
 		ms: Date.now() - t0,
 		timeLimited
 	});
-	if (query.spellId !== undefined && !prep.spell) {
+	if (wantsDamage(query) && !prep.combo) {
 		return { status: 'error', builds: [], info: info(), message: 'Sort introuvable dans les données.' };
 	}
 
@@ -211,7 +211,7 @@ export async function solveQuery(
 			query.character,
 			query.character.autoAllocate ? p.allocation : query.character.allocation,
 			query.targets,
-			prep.spell,
+			prep.combo,
 			query.range
 		);
 		return { ...p, evaluation, score: exactScore(query, evaluation) };
@@ -241,10 +241,10 @@ export async function solveQuery(
 	const listen = (m: BuiltModel) => (values: Map<string, number>) =>
 		offer(evaluate(extract({ status: 'feasible', objective: 0, values, timeLimited: false }, m, prep)));
 
-	const spell = prep.spell;
+	const combo = prep.combo;
 	const zeroTaylor: TaylorPoint = { E0: 0, m1: 0, m2: 0 };
 	const hasMultipliers =
-		!!spell &&
+		!!combo &&
 		(prep.directions.has('spellDmgPct') || prep.directions.has('rangedDmgPct') || prep.directions.has('meleeDmgPct'));
 
 	// Phase 1: a fast model (no set bonuses, no Dracorunes) gives a first valid build and tells
@@ -333,7 +333,7 @@ export async function solveQuery(
 		for (let it = 0; it < iters; it++) {
 			onProgress(
 				prep.levels.length > 1
-					? `Optimisation (critique ${Math.round(level.c * 100)} %, ${li + 1}/${prep.levels.length})…`
+					? `Optimisation (Critique ≥ ${level.critMin}, ${li + 1}/${prep.levels.length})…`
 					: 'Optimisation…'
 			);
 			const share = Math.max(0.5, remaining() - lnsReserve()) / Math.max(1, (prep.levels.length - li) * iters - it);
@@ -357,11 +357,11 @@ export async function solveQuery(
 			}
 			if (!picked) break; // e.g. crit level unreachable together with the targets
 			const sig = signature(picked);
-			if (!spell || sig === lastSig) break;
+			if (!combo || sig === lastSig) break;
 			lastSig = sig;
 			const tot = picked.evaluation.total;
 			taylor = {
-				E0: evalLinear(expectedDamageLinear(spell, critChance(spell, tot)), tot),
+				E0: comboPreMultiplier(combo, tot),
 				m1: tot.spellDmgPct ?? 0,
 				m2: (query.range === 'melee' ? tot.meleeDmgPct : tot.rangedDmgPct) ?? 0
 			};

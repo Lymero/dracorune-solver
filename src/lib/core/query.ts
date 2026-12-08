@@ -23,7 +23,10 @@ export interface SolveQuery {
 	targets: Target[];
 	/** Objective weight per point of stat (e.g. { vitality: 0.1, agility: 1 }). */
 	weights: StatVec;
+	/** Single spell to maximize (kept for old links; `combo` wins when set). */
 	spellId?: number;
+	/** Spells to maximize together, each with its number of casts. */
+	combo?: Array<{ spellId: number; casts: number }>;
 	/** Weight of one point of expected spell damage in the objective (default 1). */
 	damageWeight?: number;
 	range: RangeKind;
@@ -91,6 +94,7 @@ export function defaultQuery(): SolveQuery {
 		excludedItems: [],
 		alternatives: 2,
 		exos: [],
+		combo: [],
 		timeLimit: 20
 	};
 }

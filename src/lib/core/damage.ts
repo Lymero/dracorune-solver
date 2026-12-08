@@ -141,3 +141,83 @@ export function damageStats(spell: Spell, range: RangeKind): StatKey[] {
 	}
 	return [...set];
 }
+
+// ---------------------------------------------------------------- combos
+
+/** Several spells, each cast a number of times per turn/rotation. */
+export interface ComboEntry {
+	spell: Spell;
+	casts: number;
+}
+export type Combo = ComboEntry[];
+
+export interface ComboDamage {
+	spells: Array<{ spell: Spell; casts: number; result: SpellDamageResult }>;
+	/** Sum over spells of casts × expected damage. */
+	expected: number;
+}
+
+export const canCrit = (spell: Spell) => spell.critChance > 0 && spell.critical.length > 0;
+
+/**
+ * A crit level of the solver: "Critique >= critMin" is enforced, and each spell is assumed to
+ * crit with min(1, (its base crit + critMin) / 100). With `fixed`, every spell that can crit is
+ * assumed to crit with that chance instead (crit modes "normal" = 0 and "critical" = 1).
+ */
+export interface CritLevel {
+	critMin: number;
+	fixed?: number;
+}
+
+export function critAt(spell: Spell, level: CritLevel): number {
+	if (!canCrit(spell)) return 0;
+	if (level.fixed !== undefined) return level.fixed;
+	return Math.min(1, (spell.critChance + level.critMin) / 100);
+}
+
+export function comboDamage(combo: Combo, stats: StatVec, opts: DamageOptions): ComboDamage {
+	const spells = combo.map(({ spell, casts }) => ({ spell, casts, result: spellDamage(spell, stats, opts) }));
+	return { spells, expected: spells.reduce((s, x) => s + x.casts * x.result.expected, 0) };
+}
+
+/** Linear expected combo damage (before % multipliers) at a crit level. */
+export function comboLinear(combo: Combo, level: CritLevel): LinearExpr {
+	const out: LinearExpr = { constant: 0, coef: {} };
+	for (const { spell, casts } of combo) {
+		const e = expectedDamageLinear(spell, critAt(spell, level));
+		out.constant += casts * e.constant;
+		for (const [k, v] of Object.entries(e.coef)) addCoef(out, k as StatKey, casts * (v ?? 0));
+	}
+	return out;
+}
+
+/** Expected combo damage before % multipliers, with the build's actual crit chances. */
+export function comboPreMultiplier(combo: Combo, stats: StatVec): number {
+	let v = 0;
+	for (const { spell, casts } of combo) v += casts * evalLinear(expectedDamageLinear(spell, critChance(spell, stats)), stats);
+	return v;
+}
+
+export function comboDamageStats(combo: Combo, range: RangeKind): StatKey[] {
+	return [...new Set(combo.flatMap(({ spell }) => damageStats(spell, range)))];
+}
+
+/** Crit levels the solver tries for a combo, depending on the crit mode. */
+export function critLevels(combo: Combo | undefined, mode: 'expected' | 'normal' | 'critical'): CritLevel[] {
+	const critting = (combo ?? []).filter(({ spell }) => canCrit(spell));
+	if (!critting.length) return [{ critMin: 0 }];
+	if (mode === 'critical') return [{ critMin: 0, fixed: 1 }];
+	if (mode === 'normal') return [{ critMin: 0, fixed: 0 }];
+	const mins = new Set<number>([0]);
+	for (const { spell } of critting)
+		for (const c of [0.25, 0.5, 0.75, 1]) {
+			const m = Math.ceil(c * 100 - spell.critChance - 1e-9);
+			if (m > 0) mins.add(m);
+		}
+	let list = [...mins].sort((a, b) => a - b);
+	if (list.length > 6) {
+		const last = list.length - 1;
+		list = [...new Set([0, 1, 2, 3, 4, 5].map((i) => list[Math.round((i * last) / 5)]))];
+	}
+	return list.map((critMin) => ({ critMin }));
+}

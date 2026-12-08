@@ -40,15 +40,24 @@
 				)
 			: []
 	);
-	const selectedSpell = $derived(
-		data && query.spellId !== undefined ? data.spells.find((s) => s.id === query.spellId) : undefined
-	);
+	const hasCombo = $derived((query.combo ?? []).length > 0);
+
+	function addSpell() {
+		const used = new Set((query.combo ?? []).map((e) => e.spellId));
+		const next = spells.find((s) => !used.has(s.id)) ?? spells[0];
+		if (next) query.combo = [...(query.combo ?? []), { spellId: next.id, casts: 1 }];
+	}
 	const pointsLeft = $derived(statPoints(query.character.level) - allocationTotalCost(query.character.allocation));
 
 	onMount(() => {
 		const m = /[#&]q=([^&]+)/.exec(location.hash);
 		const fromUrl = m ? decodeQuery(m[1]) : null;
-		if (fromUrl) query = fromUrl;
+		if (fromUrl) {
+			// old links: one spell in spellId
+			if (!fromUrl.combo?.length && fromUrl.spellId !== undefined) fromUrl.combo = [{ spellId: fromUrl.spellId, casts: 1 }];
+			fromUrl.spellId = undefined;
+			query = fromUrl;
+		}
 		weightRows = Object.entries(query.weights).map(([stat, value]) => ({ stat: stat as StatKey, value: value ?? 0 }));
 		loadGameData()
 			.then((d) => (data = d))
@@ -75,7 +84,9 @@
 	async function solve() {
 		if (!data) return;
 		syncWeights();
-		if (query.spellId !== undefined && !spells.some((s) => s.id === query.spellId)) query.spellId = undefined;
+		// spells of another class (after changing class) are dropped
+		query.combo = (query.combo ?? []).filter((e) => e.casts > 0 && spells.some((s) => s.id === e.spellId));
+		query.spellId = undefined;
 		history.replaceState(null, '', `#q=${encodeQuery($state.snapshot(query))}`);
 		solving = true;
 		solveError = '';
@@ -228,16 +239,30 @@
 
 			<fieldset>
 				<legend>{t.objective}</legend>
-				<label>
-					{t.spell}
-					<select bind:value={query.spellId}>
-						<option value={undefined}>{t.noSpell}</option>
-						{#each spells as s (s.id)}
-							<option value={s.id}>{tr(s.name)}</option>
-						{/each}
-					</select>
-				</label>
-				{#if query.spellId !== undefined}
+				<span class="sub">{t.spellCombo}</span>
+				<p class="help">{t.spellComboHelp}</p>
+				{#each query.combo ?? [] as entry, i (i)}
+					{@const sd = data.spells.find((s) => s.id === entry.spellId)}
+					{@const g = sd ? spellAtLevel(sd, query.character.level) : undefined}
+					<div class="target">
+						<select bind:value={entry.spellId} aria-label={t.spell}>
+							{#each spells as s (s.id)}
+								<option value={s.id}>{tr(s.name)}</option>
+							{/each}
+						</select>
+						<span class="muted">×</span>
+						<input type="number" min="1" max="20" bind:value={entry.casts} title={t.casts} aria-label={t.casts} class="num small-num" />
+						<button type="button" class="icon" aria-label="Supprimer" onclick={() => (query.combo = (query.combo ?? []).filter((_, j) => j !== i))}>×</button>
+					</div>
+					{#if g}
+						<small class="muted spell-info">
+							{g.apCost} PA · crit. de base {g.critChance} % ·
+							{g.normal.map((l) => `${l.min === l.max ? l.min : `${l.min}–${l.max}`} ${l.element}`).join(', ')}
+						</small>
+					{/if}
+				{/each}
+				<button type="button" class="link" disabled={!spells.length} onclick={addSpell}>+ {t.addSpell}</button>
+				{#if hasCombo}
 					<div class="row">
 						<label>
 							{t.range}
@@ -255,15 +280,6 @@
 							</select>
 						</label>
 					</div>
-					{#if selectedSpell}
-						{@const g = spellAtLevel(selectedSpell, query.character.level)}
-						{#if g}
-							<small class="muted">
-								{g.apCost} PA · crit. de base {g.critChance} % ·
-								{g.normal.map((l) => `${l.min === l.max ? l.min : `${l.min}–${l.max}`} ${l.element}`).join(', ')}
-							</small>
-						{/if}
-					{/if}
 				{/if}
 				<p class="help">{t.weightsHelp}</p>
 				{#each weightRows as w, i (i)}
@@ -278,7 +294,7 @@
 					</div>
 				{/each}
 				<button type="button" class="link" onclick={() => (weightRows = [...weightRows, { stat: 'vitality', value: 0.1 }])}>+ {t.addWeight}</button>
-				{#if query.spellId !== undefined && weightRows.length}
+				{#if hasCombo && weightRows.length}
 					<label class="small">
 						{t.damageWeight}
 						<input type="number" step="0.1" bind:value={query.damageWeight} />
@@ -349,7 +365,7 @@
 					</div>
 				{/if}
 				{#if result.builds[active]}
-					<BuildView build={result.builds[active]} spellName={selectedSpell ? tr(selectedSpell.name) : undefined} />
+					<BuildView build={result.builds[active]} />
 				{/if}
 			{/if}
 		</section>

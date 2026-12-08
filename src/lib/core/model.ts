@@ -15,7 +15,7 @@
  */
 import { COST_TIERS, nakedStats, statPoints, valueForPoints } from './character';
 import { exoEligible, normalizeExos, type ExoOffer } from './exo';
-import { expectedDamageLinear, type LinearExpr } from './damage';
+import { comboLinear, type LinearExpr } from './damage';
 import { LpBuilder, type Term } from './lp';
 import type { CritLevel, Prepared } from './prepare';
 import type { SolveQuery } from './query';
@@ -387,15 +387,15 @@ export function buildModel(prep: Prepared, query: SolveQuery, opts: ModelOptions
 			if (w && statSet.has(k as StatKey)) lp.addObjective(w, statVar(k as StatKey));
 		}
 		const dw = query.damageWeight ?? 1;
-		if (prep.spell && dw) {
-			const spell = prep.spell;
+		if (prep.combo && dw) {
+			const combo = prep.combo;
 			const { E0, m1, m2 } = opts.taylor;
 			const A0 = 1 + m1 / 100;
 			const B0 = 1 + m2 / 100;
 			const rangeStat: StatKey = query.range === 'melee' ? 'meleeDmgPct' : 'rangedDmgPct';
 			// f(level) = dw * [A0 B0 E_level(x) + E0 B0 (m1 - m1_0)/100 + E0 A0 (m2 - m2_0)/100]
-			const objectiveFor = (c: number): LinearExpr => {
-				const e = expectedDamageLinear(spell, c);
+			const objectiveFor = (level: CritLevel): LinearExpr => {
+				const e = comboLinear(combo, level);
 				const out: LinearExpr = { constant: dw * A0 * B0 * e.constant, coef: {} };
 				for (const [st, v] of Object.entries(e.coef)) out.coef[st as StatKey] = dw * A0 * B0 * (v ?? 0);
 				if (E0 > 0) {
@@ -405,10 +405,10 @@ export function buildModel(prep: Prepared, query: SolveQuery, opts: ModelOptions
 				}
 				return out;
 			};
-			const levels = opts.levels.length ? opts.levels : [{ c: 0 }];
-			damageExpr = expectedDamageLinear(spell, levels[0].c);
+			const levels: CritLevel[] = opts.levels.length ? opts.levels : [{ critMin: 0 }];
+			damageExpr = comboLinear(combo, levels[0]);
 			if (levels.length === 1) {
-				const f = objectiveFor(levels[0].c);
+				const f = objectiveFor(levels[0]);
 				const cm = levels[0].critMin ?? 0;
 				if (cm > 0 && statSet.has('crit')) lp.addConstraint([[1, statVar('crit')]], '>=', cm, 'crit');
 				lp.addObjectiveConstant(f.constant);
@@ -421,7 +421,7 @@ export function buildModel(prep: Prepared, query: SolveQuery, opts: ModelOptions
 					const tv = lp.addVar(`t${i}`, 'binary');
 					pick.push([1, tv]);
 					if (l.critMin) critTerms.push([-l.critMin, tv]);
-					const f = objectiveFor(l.c);
+					const f = objectiveFor(l);
 					let M = Math.abs(f.constant);
 					for (const [st, c] of Object.entries(f.coef)) {
 						const k = st as StatKey;

@@ -4,7 +4,7 @@
 	import { SLOT_KINDS, type ItemVariant } from '#lib/core/types.ts';
 	import { elementLabels, runeLabels, slotLabels, statLabels, t, tr } from '#lib/i18n/index.ts';
 
-	let { build, spellName }: { build: SolvedBuild; spellName?: string } = $props();
+	let { build }: { build: SolvedBuild } = $props();
 
 	const ev = $derived(build.evaluation);
 	const sorted = $derived(
@@ -30,26 +30,35 @@
 
 <div class="build">
 	{#if ev.damage}
+		{@const dmg = ev.damage}
 		<section class="damage">
-			<h3>{t.damage}{spellName ? ` · ${spellName}` : ''}</h3>
-			<div class="dmg-grid">
-				<div>
-					<span class="label">{t.normalHit}</span>
-					<strong>{fmt(ev.damage.normal.min)} – {fmt(ev.damage.normal.max)}</strong>
+			{#each dmg.spells as d (d.spell.id)}
+				<h3>{t.damage} · {tr(d.spell.name)}{d.casts > 1 ? ` × ${d.casts}` : ''}</h3>
+				<div class="dmg-grid">
+					<div>
+						<span class="label">{t.normalHit}</span>
+						<strong>{fmt(d.result.normal.min)} – {fmt(d.result.normal.max)}</strong>
+					</div>
+					<div>
+						<span class="label">{t.criticalHit}</span>
+						<strong>{fmt(d.result.critical.min)} – {fmt(d.result.critical.max)}</strong>
+					</div>
+					<div>
+						<span class="label">{t.critChance}</span>
+						<strong>{Math.round(d.result.critChance * 100)} %</strong>
+					</div>
+					<div>
+						<span class="label">{t.expected}{d.casts > 1 ? ` (× ${d.casts})` : ''}</span>
+						<strong class:accent={dmg.spells.length === 1}>{fmt(d.result.expected * d.casts)}</strong>
+					</div>
 				</div>
-				<div>
-					<span class="label">{t.criticalHit}</span>
-					<strong>{fmt(ev.damage.critical.min)} – {fmt(ev.damage.critical.max)}</strong>
+			{/each}
+			{#if dmg.spells.length > 1}
+				<div class="combo-total">
+					<span class="label">{t.comboTotal}</span>
+					<strong class="accent">{fmt(dmg.expected)}</strong>
 				</div>
-				<div>
-					<span class="label">{t.critChance}</span>
-					<strong>{Math.round(ev.damage.critChance * 100)} %</strong>
-				</div>
-				<div>
-					<span class="label">{t.expected}</span>
-					<strong class="accent">{fmt(ev.damage.expected)}</strong>
-				</div>
-			</div>
+			{/if}
 		</section>
 	{/if}
 
@@ -214,6 +223,18 @@
 	.lvl {
 		font-size: 0.8rem;
 		color: var(--muted);
+	}
+	.combo-total {
+		display: flex;
+		justify-content: space-between;
+		align-items: baseline;
+		margin-top: 0.6rem;
+		padding-top: 0.5rem;
+		border-top: 1px solid var(--border, #333);
+		font-size: 1.1rem;
+	}
+	.damage h3 + .dmg-grid {
+		margin-bottom: 0.6rem;
 	}
 	.rune {
 		margin: 4px 0 0 128px;

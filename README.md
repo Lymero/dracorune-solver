@@ -99,6 +99,12 @@ From the 3.8 patch notes, including the 2 December clarifications:
 Two points the patch notes don't settle, made explicit in `src/lib/core/dracorune.ts`: Ébène
 rounds down, and it counts Neutral damage as elemental damage.
 
+### Spell combos
+
+"Sorts à maximiser" takes one spell or several, each with a number of casts. The objective is the
+sum of casts × expected damage. Each spell keeps its own base crit chance: a crit level of the
+solver is "Critique ≥ N", and each spell then crits with min(100 %, its base crit + N).
+
 ### Exos and overs
 
 In "Exos et overs disponibles" you list the exos/overs you can make (`+1 PA ×2`, `+1 PO`,
