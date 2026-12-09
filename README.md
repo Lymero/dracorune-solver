@@ -96,6 +96,7 @@ From the 3.8 patch notes, including the 2 December clarifications:
   element is already on the item (characteristic or damage, positive or negative). Negative
   lines are moved too.
 - **Ivoire** moves one element's % and fixed resistances to any element not already on the item.
+  Neutral resistances can't be converted, and nothing can be converted into Neutral.
 - **Ébène** removes positive elemental characteristics and damage and adds
   `Puissance = 70 % of the highest characteristic` and `Dommages = 70 % of the highest damage`.
   Negative lines stay.

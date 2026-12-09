@@ -6,7 +6,8 @@
  *   line, whichever exist) to the rune's element. The target element must not already be on
  *   the item. Negative lines are moved too.
  * - Ivoire moves one resistance element (both % and fixed lines) to any element that is not
- *   already on the item. Critical/push/ranged/melee resistances are not affected.
+ *   already on the item. Critical/push/ranged/melee resistances are not affected, and neither
+ *   are Neutral resistances: Neutral is neither a source nor a target (confirmed in game).
  * - Ébène removes every POSITIVE elemental characteristic and damage line and replaces them by
  *   a single Puissance line = 70 % of the highest characteristic, and a single Dommages line =
  *   70 % of the highest elemental damage. Negative lines are kept as they are.
@@ -100,7 +101,7 @@ export function applyElementalRune(
 
 /** Apply Ivoire converting resistances of `from` into `to`. Returns null if not allowed. */
 export function applyIvoire(stats: StatVec, from: Element, to: Element): StatVec | null {
-	if (from === to) return null;
+	if (from === to || from === 'neutral' || to === 'neutral') return null;
 	const present = presentResElements(stats);
 	if (!present.includes(from) || present.includes(to)) return null;
 	const out: StatVec = { ...stats };
@@ -150,7 +151,7 @@ export function canDraconize(item: Item): boolean {
 export interface VariantFilter {
 	/** Elements an elemental rune may convert INTO (default: all). */
 	elementTargets?: readonly MainElement[];
-	/** Resistance elements Ivoire may convert INTO (default: all). Empty = no Ivoire. */
+	/** Resistance elements Ivoire may convert INTO (default: all but Neutral). Empty = no Ivoire. */
 	resTargets?: readonly Element[];
 	/** Generate the Ébène variant (default true). */
 	ebene?: boolean;
@@ -173,7 +174,7 @@ export function dracoruneVariants(
 	if (item.noDracorune || !canDraconize(item)) return [];
 	const out: ItemVariant[] = [];
 	const elementTargets = filter.elementTargets ?? MAIN_ELEMENTS;
-	const resTargets = filter.resTargets ?? ELEMENTS;
+	const resTargets = filter.resTargets ?? MAIN_ELEMENTS;
 
 	for (const from of presentMainElements(stats)) {
 		for (const to of elementTargets) {

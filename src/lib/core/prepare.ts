@@ -132,7 +132,7 @@ export function variantFilterFor(dirs: Map<StatKey, Direction>): VariantFilter {
 	const elementTargets: MainElement[] = MAIN_ELEMENTS.filter(
 		(e) => wants(ELEMENT_STAT[e]) || wants(ELEMENT_DAMAGE[e])
 	);
-	const resTargets: Element[] = ELEMENTS.filter(
+	const resTargets: Element[] = MAIN_ELEMENTS.filter(
 		(e) => wants(ELEMENT_RES_PCT[e]) || wants(ELEMENT_RES_FIXED[e])
 	);
 	// Converting away from an element matters when that element is unwanted too, but a
@@ -145,7 +145,7 @@ export function variantFilterFor(dirs: Map<StatKey, Direction>): VariantFilter {
 	const resHarmful = harmful(ELEMENTS.flatMap((e) => [ELEMENT_RES_PCT[e], ELEMENT_RES_FIXED[e]]));
 	return {
 		elementTargets: elemHarmful ? MAIN_ELEMENTS : elementTargets,
-		resTargets: resHarmful ? ELEMENTS : resTargets,
+		resTargets: resHarmful ? [...MAIN_ELEMENTS] : resTargets,
 		ebene: wants('power') || wants('damage') || elemHarmful
 	};
 }

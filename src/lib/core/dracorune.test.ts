@@ -46,11 +46,17 @@ describe('elemental Dracorunes', () => {
 
 describe('Dracorune Ivoire', () => {
 	it('moves both % and fixed resistance of one element', () => {
-		expect(applyIvoire({ earthResPct: 7, earthRes: 10, critRes: 5 }, 'earth', 'neutral')).toEqual({
-			neutralResPct: 7,
-			neutralRes: 10,
+		expect(applyIvoire({ earthResPct: 7, earthRes: 10, critRes: 5 }, 'earth', 'air')).toEqual({
+			airResPct: 7,
+			airRes: 10,
 			critRes: 5
 		});
+	});
+	it('never touches Neutral resistances, as source or target', () => {
+		expect(applyIvoire({ neutralResPct: 7, neutralRes: 10 }, 'neutral', 'air')).toBeNull();
+		expect(applyIvoire({ earthResPct: 7 }, 'earth', 'neutral')).toBeNull();
+		// a Neutral line does not block converting another element
+		expect(applyIvoire({ neutralResPct: 5, earthResPct: 7 }, 'earth', 'fire')).toEqual({ neutralResPct: 5, fireResPct: 7 });
 	});
 	it('refuses an element already present', () => {
 		expect(applyIvoire({ earthResPct: 7, fireResPct: 5 }, 'earth', 'fire')).toBeNull();
@@ -102,7 +108,6 @@ describe('variant generation', () => {
 				'1:pourpre:earth:fire',
 				'1:turquoise:earth:water',
 				'1:emeraude:earth:air',
-				'1:ivoire:earth:neutral',
 				'1:ivoire:earth:fire',
 				'1:ivoire:earth:water',
 				'1:ivoire:earth:air',
