@@ -108,16 +108,35 @@ function startFor(
 	// Map the build's variants onto this model's candidates (by key, else another surviving
 	// variant of the same item, which dominates the pruned one).
 	const byKey = new Map(prep.candidates.map((c, i) => [c.variant.key, i]));
-	const byItem = new Map<number, number>();
+	const byItem = new Map<number, number[]>();
 	prep.candidates.forEach((c, i) => {
-		if (!byItem.has(c.variant.item.id)) byItem.set(c.variant.item.id, i);
+		const id = c.variant.item.id;
+		if (!byItem.has(id)) byItem.set(id, []);
+		byItem.get(id)!.push(i);
 	});
+	/** The surviving variant of the same item that loses the least of the pruned one's stats. */
+	const closest = (v: ItemVariant): number | undefined => {
+		let bestI: number | undefined;
+		let bestLoss = Infinity;
+		for (const i of byItem.get(v.item.id) ?? []) {
+			const st = prep.candidates[i].variant.stats;
+			let loss = 0;
+			for (const [k, x] of Object.entries(v.stats)) loss += Math.max(0, (x ?? 0) - (st[k as StatKey] ?? 0));
+			if (loss < bestLoss) [bestI, bestLoss] = [i, loss];
+		}
+		return bestI;
+	};
 	const counts = new Map<number, number>();
 	for (const v of build.variants) {
-		const i = byKey.get(v.key) ?? byItem.get(v.item.id);
+		const i = byKey.get(v.key) ?? closest(v);
 		if (i !== undefined) counts.set(i, (counts.get(i) ?? 0) + 1);
 	}
 	for (const { name, cand } of model.xVars) start.set(name, counts.get(cand) ?? 0);
+	// exos the build places (a start without them would miss the targets they reach)
+	for (const { name, offer } of model.exoVars) {
+		const n = build.variants.filter((v) => v.exo && v.exo.stat === offer.stat && v.exo.value === offer.value).length;
+		start.set(name, Math.min(offer.count, n));
+	}
 	// characteristic points, cheapest tiers first
 	const byChar = new Map<Characteristic, string[]>();
 	for (const { name, char } of model.allocVars) {
@@ -371,6 +390,12 @@ export async function solveQuery(
 	// best build's items (with all their variants): small models that HiGHS solves exactly, set
 	// bonuses included, which fixes what the time-limited big models missed.
 	const altReserve = () => (query.alternatives > 0 ? budget * 0.15 : 0);
+	if (!best && seed) {
+		// The big models found nothing in time (they can stall on large instances): start the
+		// local search from the first build, whose small models do add Dracorunes and set bonuses.
+		const opts: ModelOptions = { levels: first, taylor: zeroTaylor, mode, penaltyCap };
+		best = { build: seed, opts, model: buildModel(prep, query, opts) };
+	}
 	if (best && remaining() - altReserve() > 1) {
 		onProgress('Amélioration locale…');
 		const pairs: SlotKind[][] = [];
