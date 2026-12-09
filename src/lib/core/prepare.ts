@@ -274,7 +274,11 @@ export function resolveCombo(data: GameData, query: SolveQuery): Combo | undefin
 	for (const { spellId, casts } of wanted) {
 		const sd = data.spells.find((s) => s.id === spellId);
 		const spell = sd ? spellAtLevel(sd, query.character.level) : undefined;
-		if (spell) combo.push({ spell, casts });
+		if (!spell) continue;
+		// the same spell twice in the list is one entry with more casts
+		const same = combo.find((c) => c.spell.id === spell.id);
+		if (same) same.casts += casts;
+		else combo.push({ spell, casts });
 	}
 	return combo.length ? combo : undefined;
 }

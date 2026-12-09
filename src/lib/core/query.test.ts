@@ -35,3 +35,16 @@ describe('sanitizeQuery', () => {
 		expect(decodeQuery('%%%')).toBeNull();
 	});
 });
+
+describe('combo with the same spell twice', () => {
+	it('merges the rows into one entry with the casts added (no duplicate rows in the results)', async () => {
+		const { resolveCombo } = await import('./prepare');
+		const { fixtureData } = await import('./test-fixtures');
+		const q = { ...defaultQuery(), combo: [{ spellId: 900, casts: 1 }, { spellId: 901, casts: 1 }, { spellId: 900, casts: 2 }] };
+		const combo = resolveCombo(fixtureData, q)!;
+		expect(combo.map((c) => [c.spell.id, c.casts])).toEqual([
+			[900, 3],
+			[901, 1]
+		]);
+	});
+});

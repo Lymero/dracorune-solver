@@ -32,7 +32,7 @@
 	{#if ev.damage}
 		{@const dmg = ev.damage}
 		<section class="damage">
-			{#each dmg.spells as d (d.spell.id)}
+			{#each dmg.spells as d, i (i)}
 				<h3>{t.damage} · {tr(d.spell.name)}{d.casts > 1 ? ` × ${d.casts}` : ''}</h3>
 				<div class="dmg-grid">
 					<div>
