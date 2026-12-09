@@ -6,7 +6,7 @@ import {
 	statPoints,
 	type CharacterBase
 } from './character';
-import { checkDnf, parseCriteria, toStatDnf } from './conditions';
+import { checkDnf, parseCriteria, setBonusCount, setBonusLimit, toStatDnf } from './conditions';
 import { comboDamage, type Combo, type ComboDamage, type RangeKind } from './damage';
 import { setBonus } from './items';
 import { expandTargets, type Target } from './query';
@@ -68,9 +68,14 @@ export function evaluateBuild(
 
 	const ctx = { level: character.level, breedId: character.breedId };
 	const unmet: number[] = [];
+	const bonusesWorn = setBonusCount([...counts.values()].map((ids) => ids.size));
 	for (const v of variants) {
-		const dnf = toStatDnf(parseCriteria(v.item.criteria), ctx);
-		const ok = checkDnf(dnf, (stat, base) => (base ? (baseChars[stat] ?? 0) : (total[stat] ?? 0)));
+		const tree = parseCriteria(v.item.criteria);
+		const dnf = toStatDnf(tree, ctx);
+		const limit = setBonusLimit(tree);
+		const ok =
+			checkDnf(dnf, (stat, base) => (base ? (baseChars[stat] ?? 0) : (total[stat] ?? 0))) &&
+			(limit === undefined || bonusesWorn <= limit);
 		if (!ok && !unmet.includes(v.item.id)) unmet.push(v.item.id);
 	}
 

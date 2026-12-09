@@ -7,7 +7,7 @@ and with which rune.
 
 - **Integer-programming solver**: the build is an integer program solved by [HiGHS](https://highs.dev)
   (compiled to WebAssembly, in a Web Worker). Slots, unique rings and Dofus, set bonuses,
-  item conditions (`CA>100`, `CP<12`, …), two-handed weapons, characteristic points, locked and
+  item conditions (`CA>100`, `CP<12`, trophies' "Bonus de panoplies < 2", …), two-handed weapons, characteristic points, locked and
   excluded items are all constraints of the model.
 - **Closest match**: if the targets can't all be met, it returns the build that misses them by
   the least (weighted), and shows what is missing ("PA 11 / 12").
@@ -57,7 +57,7 @@ src/lib/core/           pure TypeScript, no UI, fully unit-tested
   stats.ts              stat keys, DofusDB characteristic ids, elements
   dracorune.ts          Dracorune rules (Ocre/Pourpre/Turquoise/Émeraude, Ivoire, Ébène)
   damage.ts             spell damage formula (+ its linear form for the solver)
-  conditions.ts         item conditions parser (CA>100&CP<12, PG=8, PL>50…)
+  conditions.ts         item conditions parser (CA>100&CP<12, PG=8, PL>50, pk<2…)
   character.ts          base stats, characteristic point costs, scrolls
   prepare.ts            candidates: filtering, rolls, Dracorune variants, dominance pruning
   model.ts              the integer program (CPLEX LP text for HiGHS)
@@ -79,7 +79,8 @@ are not part of a set, since you can wear two of them). Set bonuses use one bina
 "k items of this set worn" (Dofus set bonuses are per threshold, not cumulative). Each stat is
 a linear sum of these, plus the naked character, scrolls and characteristic points (bought in
 1/2/3/4-point tiers). Item conditions are big-M constraints that only apply when the item is
-worn. Spell damage per hit is `base × (100 + carac + puissance) / 100 + dommages + dommages
+worn. "Bonus de panoplies < 2" counts n − 1 per set worn with n ≥ 2 items, so a trophy with it
+allows at most one set of 2 items. Spell damage per hit is `base × (100 + carac + puissance) / 100 + dommages + dommages
 élément (+ dommages critiques)`, which is linear in item stats. Crit chance multiplies damage,
 so the solver runs once per crit level (base, 25 %, 50 %, 75 %, 100 %) with "Critique ≥ level"
 as a constraint and keeps the best. The `% dommages sorts` and `% distance / mêlée` multipliers

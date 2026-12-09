@@ -2,7 +2,7 @@
  * Candidate generation: filters items, resolves rolls, expands Dracorune variants and removes
  * variants that can never be part of an optimal build (safe dominance pruning).
  */
-import { parseCriteria, toStatDnf, type StatAtom } from './conditions';
+import { parseCriteria, setBonusLimit, toStatDnf, type StatAtom } from './conditions';
 import { comboDamageStats, comboLinear, critLevels, type Combo, type CritLevel } from './damage';
 import { dracoruneVariants, type VariantFilter } from './dracorune';
 import { maxCopies, resolveItemStats } from './items';
@@ -29,6 +29,8 @@ export interface Candidate {
 	variant: ItemVariant;
 	dnf: StatAtom[][] | null;
 	copies: number;
+	/** Most set bonuses the item allows when worn ("Bonus de panoplies < 2"). */
+	maxSetBonus?: number;
 }
 
 export type { CritLevel } from './damage';
@@ -195,7 +197,9 @@ function isDominated(a: Signature, b: Signature, tieBreak: boolean): boolean {
 
 /** "Free" items have no set and no condition, so they can always replace another one. */
 function isFree(c: Candidate, locked: Set<number>) {
-	return c.variant.item.setId === undefined && c.dnf === null && !locked.has(c.variant.item.id);
+	return (
+		c.variant.item.setId === undefined && c.dnf === null && c.maxSetBonus === undefined && !locked.has(c.variant.item.id)
+	);
 }
 
 function canReplace(a: Candidate, b: Candidate): boolean {
@@ -295,14 +299,15 @@ export function prepare(data: GameData, query: SolveQuery): Prepared {
 	const combo = resolveCombo(data, query);
 	const targets = expandTargets(query.targets);
 
-	const base: Array<{ item: Item; dnf: StatAtom[][] | null }> = [];
+	const base: Array<{ item: Item; dnf: StatAtom[][] | null; maxSetBonus?: number }> = [];
 	for (const item of data.items) {
 		if (excluded.has(item.id) && !locked.has(item.id)) continue;
 		if (item.level > ch.level && !locked.has(item.id)) continue;
 		if (item.setId !== undefined && item.level < (query.minSetItemLevel ?? 0) && !locked.has(item.id)) continue;
-		const dnf = toStatDnf(parseCriteria(item.criteria), ctx);
+		const tree = parseCriteria(item.criteria);
+		const dnf = toStatDnf(tree, ctx);
 		if (dnf !== null && dnf.length === 0 && !locked.has(item.id)) continue; // wrong class etc.
-		base.push({ item, dnf: dnf && dnf.length ? dnf : null });
+		base.push({ item, dnf: dnf && dnf.length ? dnf : null, maxSetBonus: setBonusLimit(tree) });
 	}
 
 	const dirs = computeDirections(
@@ -314,12 +319,12 @@ export function prepare(data: GameData, query: SolveQuery): Prepared {
 	const filter = variantFilterFor(dirs);
 
 	const all: Candidate[] = [];
-	for (const { item, dnf } of base) {
+	for (const { item, dnf, maxSetBonus } of base) {
 		const stats = resolveItemStats(item, query.rollMode);
 		const copies = maxCopies(item);
-		all.push({ variant: { item, key: String(item.id), stats }, dnf, copies });
+		all.push({ variant: { item, key: String(item.id), stats }, dnf, copies, maxSetBonus });
 		if (query.allowDracorunes) {
-			for (const v of dracoruneVariants(item, stats, filter)) all.push({ variant: v, dnf, copies });
+			for (const v of dracoruneVariants(item, stats, filter)) all.push({ variant: v, dnf, copies, maxSetBonus });
 		}
 	}
 	// Critique a target already requires: crit chances are estimated from at least that.

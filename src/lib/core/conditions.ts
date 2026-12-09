@@ -7,6 +7,8 @@
  *   CP / CM            total PA / PM
  *   PL                 character level
  *   PG                 breed (class) id
+ *   pk                 number of set bonuses worn ("Bonus de panoplies < 2" on trophies): each set
+ *                      worn with n >= 2 items counts n - 1. Not a stat: see setBonusLimit.
  * Anything else (quests, alignment, subscription, ...) is considered satisfied.
  */
 import type { StatKey } from './stats';
@@ -30,11 +32,16 @@ interface BreedAtom {
 	op: CmpOp;
 	value: number;
 }
+interface SetBonusAtom {
+	kind: 'setBonus';
+	op: CmpOp;
+	value: number;
+}
 interface UnknownAtom {
 	kind: 'unknown';
 	raw: string;
 }
-export type Atom = StatAtom | LevelAtom | BreedAtom | UnknownAtom;
+export type Atom = StatAtom | LevelAtom | BreedAtom | SetBonusAtom | UnknownAtom;
 
 export type CondNode =
 	| { type: 'atom'; atom: Atom }
@@ -65,6 +72,7 @@ export function parseAtom(raw: string): Atom {
 	}
 	if (code === 'PL') return { kind: 'level', op, value };
 	if (code === 'PG') return { kind: 'breed', op, value };
+	if (code === 'pk') return { kind: 'setBonus', op, value };
 	return { kind: 'unknown', raw };
 }
 
@@ -144,6 +152,7 @@ function dnf(node: CondNode, ctx: CondContext): Dnf {
 		const a = node.atom;
 		switch (a.kind) {
 			case 'unknown':
+			case 'setBonus': // handled by setBonusLimit
 				return true;
 			case 'level':
 				return compare(ctx.level, a.op, a.value);
@@ -176,6 +185,31 @@ function dnf(node: CondNode, ctx: CondContext): Dnf {
 	}
 	if (acc.length === 1 && acc[0].length === 0) return true;
 	return acc;
+}
+
+/**
+ * Most set bonuses an item allows (from "pk<N" / "pk=N" atoms that always apply, i.e. reached
+ * from the root through AND only). undefined = no limit.
+ */
+export function setBonusLimit(node: CondNode | null): number | undefined {
+	if (!node) return undefined;
+	if (node.type === 'or') return undefined;
+	if (node.type === 'and') {
+		const ls = node.children.map(setBonusLimit).filter((l): l is number => l !== undefined);
+		return ls.length ? Math.min(...ls) : undefined;
+	}
+	const a = node.atom;
+	if (a.kind !== 'setBonus') return undefined;
+	if (a.op === '<') return Math.max(0, a.value - 1);
+	if (a.op === '=') return a.value;
+	return undefined;
+}
+
+/** Set bonuses worn: n - 1 for each set worn with n >= 2 items. */
+export function setBonusCount(counts: Iterable<number>): number {
+	let n = 0;
+	for (const c of counts) n += Math.max(0, c - 1);
+	return n;
 }
 
 /** Check a DNF against concrete stats. */

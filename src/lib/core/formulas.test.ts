@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { allocationCost, nakedStats, statPoints, valueForPoints } from './character';
-import { checkDnf, parseCriteria, toStatDnf } from './conditions';
+import { checkDnf, parseCriteria, setBonusCount, setBonusLimit, toStatDnf } from './conditions';
 import { critAt, critLevels, evalLinear, expectedDamageLinear, lineHit, spellDamage } from './damage';
 import { evaluateBuild } from './evaluate';
 import { resolveItemStats, rollLine, setBonus } from './items';
@@ -164,5 +164,21 @@ describe('crit levels', () => {
 		expect(critAt(airSpell, levels[0])).toBeCloseTo(0.65, 9);
 		// 15 + 85 >= 100: one level is enough
 		expect(critLevels(combo, 'expected', 85)).toEqual([{ critMin: 0, assumed: 85 }]);
+	});
+});
+
+describe('set-bonus condition (pk)', () => {
+	it('reads "Bonus de panoplies < 2" as at most 1 set bonus, and keeps it out of the stat DNF', () => {
+		expect(setBonusLimit(parseCriteria('pk<2'))).toBe(1);
+		expect(setBonusLimit(parseCriteria('pk<2&CA>100'))).toBe(1);
+		expect(setBonusLimit(parseCriteria('pk<2|CA>100'))).toBeUndefined();
+		expect(setBonusLimit(parseCriteria('PK>49999'))).toBeUndefined();
+		expect(toStatDnf(parseCriteria('pk<2'), { level: 200, breedId: 1 })).toBeNull();
+	});
+	it('counts n - 1 bonuses per set', () => {
+		expect(setBonusCount([1, 1, 1])).toBe(0);
+		expect(setBonusCount([2])).toBe(1);
+		expect(setBonusCount([3])).toBe(2);
+		expect(setBonusCount([2, 2])).toBe(2);
 	});
 });

@@ -213,6 +213,21 @@ describe('solver vs brute force', () => {
 	});
 });
 
+describe('trophies with "Bonus de panoplies < 2"', () => {
+	it('never wear a set with 3 items next to such a trophy', async () => {
+		const trophy = { id: 32, name: { fr: 'Trophée test' }, level: 150, typeId: 151, slot: 'dofus' as const, lines: [{ stat: 'strength' as const, min: 200, max: 200 }], criteria: 'pk<2' };
+		const data = { ...fixtureData, items: [...fixtureData.items, trophy] };
+		const free = await solveQuery(data, baseQuery({ weights: { strength: 1, mp: 100 }, excludedItems: [32] }), getHighs);
+		// without the trophy, the best build wears the 3 set items
+		expect(free.builds[0].evaluation.setCounts.find((c) => c.set.id === 100)?.count).toBe(3);
+		const res = await solveQuery(data, baseQuery({ weights: { strength: 1, mp: 100 }, lockedItems: [32] }), getHighs);
+		const b = res.builds[0];
+		expect(b.variants.map((v) => v.item.id)).toContain(32);
+		expect(b.evaluation.unmetConditions).toEqual([]);
+		expect(b.evaluation.setCounts.find((c) => c.set.id === 100)?.count ?? 0).toBeLessThanOrEqual(2);
+	});
+});
+
 describe('characteristic allocation', () => {
 	it('spends points with increasing costs', async () => {
 		const q = baseQuery({

@@ -342,6 +342,32 @@ export function buildModel(prep: Prepared, query: SolveQuery, opts: ModelOptions
 		lp.addConstraint([...idx.map((i) => [1, `x${i}`] as Term), ...zs.map(([c, z]) => [-c, z] as Term)], '<=', 0, 'condg');
 	}
 
+	// --- "Bonus de panoplies < N" (trophies): b_s >= (items of set s) - 1, and wearing such an
+	// item caps sum(b_s). Independent of whether set bonuses are in the model.
+	const limited = [...byItem].filter(([, idx]) => prep.candidates[idx[0]].maxSetBonus !== undefined);
+	if (limited.length) {
+		const bySet = new Map<number, number[]>();
+		prep.candidates.forEach((c, i) => {
+			const sid = c.variant.item.setId;
+			if (sid === undefined) return;
+			if (!bySet.has(sid)) bySet.set(sid, []);
+			bySet.get(sid)!.push(i);
+		});
+		const bTerms: Term[] = [];
+		for (const [sid, idx] of bySet) {
+			if (new Set(idx.map((i) => prep.candidates[i].variant.item.id)).size < 2) continue;
+			const b = lp.addVar(`pk${sid}`, 'continuous', 0, Infinity);
+			lp.addConstraint([[1, b], ...idx.map((i) => [-1, `x${i}`] as Term)], '>=', -1, 'pkset');
+			bTerms.push([1, b]);
+		}
+		const M = 16; // at most 16 items worn
+		if (bTerms.length)
+			for (const [, idx] of limited) {
+				const limit = prep.candidates[idx[0]].maxSetBonus!;
+				lp.addConstraint([...bTerms, ...idx.map((i) => [M, `x${i}`] as Term)], '<=', limit + M, 'pk');
+			}
+	}
+
 	// --- targets
 	const penaltyVars: BuiltModel['penaltyVars'] = [];
 	const penaltyTerms: Term[] = [];
