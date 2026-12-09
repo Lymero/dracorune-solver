@@ -1,7 +1,8 @@
 <script lang="ts">
 	import type { SolveResult } from '#lib/core/solve.ts';
-	import { dofusbookUrl } from '#lib/dofusbook.ts';
-	import { t } from '#lib/i18n/index.ts';
+	import { dofusbookMissing, dofusbookUrl } from '#lib/dofusbook.ts';
+	import type { RollMode } from '#lib/core/types.ts';
+	import { statLabels, t } from '#lib/i18n/index.ts';
 	import BuildView from './BuildView.svelte';
 
 	let {
@@ -14,7 +15,9 @@
 		error,
 		onStop,
 		onExport,
-		level
+		level,
+		rollMode,
+		scrolls
 	}: {
 		/** Final result, or the best build so far while solving. */
 		result: SolveResult | null;
@@ -29,10 +32,13 @@
 		onExport: (buildIndex: number) => Promise<void>;
 		/** Character level, for the DofusBook import. */
 		level: number;
+		rollMode: RollMode;
+		scrolls: boolean;
 	} = $props();
 
 	let active = $state(0);
 	let exported = $state(false);
+	const missing = $derived(result?.builds[active] ? dofusbookMissing(result.builds[active], rollMode) : []);
 	let panel: HTMLElement | undefined = $state();
 
 	// A new search starts on the first build, and on phones the panel is below the form.
@@ -103,11 +109,14 @@
 		{#if result.builds[active]}
 			{#if !solving}
 				<div class="export">
-					<a class="button primary" href={dofusbookUrl(result.builds[active].variants, level)} target="_blank" rel="noopener noreferrer"
+					<a class="button primary" href={dofusbookUrl(result.builds[active], level, rollMode, scrolls)} target="_blank" rel="noopener noreferrer"
 						>{t.openDofusbook}</a
 					>
 					<button type="button" onclick={exportBuild}>{exported ? t.exportCopied : t.exportDofusbook}</button>
-					<small class="muted">{t.exportHelp}</small>
+					<small class="muted"
+						>{t.exportHelp}{#if missing.length}
+							{' '}{t.exportMissing(missing.map((k) => statLabels[k]).join(', '))}{/if}</small
+					>
 				</div>
 			{/if}
 			<div class:dim={solving}>

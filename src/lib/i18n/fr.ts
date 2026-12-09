@@ -124,7 +124,8 @@ export const fr = {
 	exportDofusbook: 'Copier le détail',
 	exportCopied: 'Détail copié',
 	exportHelp:
-		'DofusBook s’ouvre avec les objets du stuff ; enregistrez-le depuis votre compte. Les Dracorunes, les exos et les points de caractéristiques ne sont pas transmis : le détail copié les liste.',
+		'DofusBook s’ouvre avec les objets, les points, les parchemins, et les Dracorunes et exos en « Forgemagie globale » : enregistrez-le sur votre compte. « Copier le détail » liste aussi qui porte chaque Dracorune et exo.',
+	exportMissing: (stats: string) => `Non transmis : ${stats}.`,
 	pointsLine: 'Points investis',
 	totalLine: 'Total',
 	resLine: 'Résistances',

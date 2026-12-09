@@ -386,6 +386,8 @@
 			onStop={stop}
 			onExport={exportBuild}
 			level={query.character.level}
+			rollMode={query.rollMode}
+			scrolls={query.character.scrolls}
 		/>
 	</main>
 {/if}

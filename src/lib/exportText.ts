@@ -1,6 +1,6 @@
 /**
- * Plain-text export of a build, to rebuild it by hand in DofusBook (which has no public import)
- * or to share it in a chat.
+ * Plain-text export of a build: the full detail (who wears which Dracorune and exo), to share it
+ * in a chat or keep next to DofusBook.
  */
 import type { SolvedBuild } from '#lib/core/solve.ts';
 import { ELEMENTS, ELEMENT_RES_PCT, type StatKey } from '#lib/core/stats.ts';

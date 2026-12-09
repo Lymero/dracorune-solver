@@ -67,7 +67,8 @@ src/lib/core/           pure TypeScript, no UI, fully unit-tested
 src/lib/worker/         Web Workers: the search, and each HiGHS solve (stopped if it overruns)
 src/routes/+page.svelte the UI
 src/lib/components/            ResultsPanel (live progress, results), BuildView, ItemPicker
-src/lib/exportText.ts          text export (DofusBook)
+src/lib/dofusbook.ts           "Ouvrir dans DofusBook" import link
+src/lib/exportText.ts          text export (full detail)
 src/lib/share.ts               share links (query in the URL hash, sanitized on load)
 ```
 
@@ -133,6 +134,15 @@ The best build found so far is always kept, and the page shows it when the budge
 sometimes stays in one step far past its time limit, so each solve runs in its own worker that is
 stopped when its time is up. With large models (all Dracorunes, many targets) the result is good
 but not proven optimal: the page says so, and a bigger budget usually finds better builds.
+
+### Opening a build in DofusBook
+
+"Ouvrir dans DofusBook" opens DofusBook's Dofus-Stuffer import page
+(`https://www.dofusbook.net/fr/equipement/dofus-stuffer/objets?stuff=…`) in your own browser,
+pre-filled with the items, the characteristic points and the scrolls. DofusBook has no field for
+"this ring has a Dracorune", so what Dracorunes and exos change is summed into DofusBook's
+"Forgemagie globale". The totals match; "Copier le détail" says which item carries what. Save the
+stuff from DofusBook to keep it in your account. No DofusBook login goes through this site.
 
 ## Known limits (v1)
 
