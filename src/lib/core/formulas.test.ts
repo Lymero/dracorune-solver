@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { allocationCost, nakedStats, statPoints, valueForPoints } from './character';
+import { allocationCost, derivedStats, nakedStats, statPoints, valueForPoints } from './character';
 import { checkDnf, parseCriteria, setBonusCount, setBonusLimit, toStatDnf } from './conditions';
 import { critAt, critLevels, evalLinear, expectedDamageLinear, lineHit, spellDamage } from './damage';
 import { evaluateBuild } from './evaluate';
@@ -180,5 +180,18 @@ describe('set-bonus condition (pk)', () => {
 		expect(setBonusCount([2])).toBe(1);
 		expect(setBonusCount([3])).toBe(2);
 		expect(setBonusCount([2, 2])).toBe(2);
+	});
+});
+
+describe('stats from characteristics', () => {
+	it('match DofusBook: 460 Agilité -> 46 Tacle/Fuite, 150 Sagesse -> 15 Esquive/Retrait, 100 Force -> 500 Pods', () => {
+		const d = derivedStats({ agility: 460, wisdom: 150, strength: 100, chance: 105, intelligence: 10 });
+		expect(d.lock).toBe(46);
+		expect(d.dodge).toBe(46);
+		expect(d.apParry).toBe(15);
+		expect(d.mpReduction).toBe(15);
+		expect(d.prospecting).toBe(10);
+		expect(d.pods).toBe(500);
+		expect(d.initiative).toBe(460 + 100 + 105 + 10);
 	});
 });

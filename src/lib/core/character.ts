@@ -1,4 +1,4 @@
-import { CHARACTERISTICS, type Characteristic, type StatVec } from './stats';
+import { CHARACTERISTICS, type Characteristic, type StatKey, type StatVec } from './stats';
 
 export interface CharacterBase {
 	level: number;
@@ -11,6 +11,45 @@ export interface CharacterBase {
 }
 
 export const SCROLL_VALUE = 100;
+
+/**
+ * Stats the characteristics add on top of items (game rules, checked against DofusBook):
+ * Tacle/Fuite +1 per 10 Agilité, Esquive and Retrait PA/PM +1 per 10 Sagesse, Prospection +1
+ * per 10 Chance (each floored), Pods +5 per Force, Initiative +1 per Force, Intelligence,
+ * Chance and Agilité.
+ */
+export interface DerivedStat {
+	stat: StatKey;
+	from: Characteristic;
+	/** floor(from / div) when set, else from × mul. */
+	div?: number;
+	mul?: number;
+}
+export const DERIVED_STATS: DerivedStat[] = [
+	{ stat: 'lock', from: 'agility', div: 10 },
+	{ stat: 'dodge', from: 'agility', div: 10 },
+	{ stat: 'apParry', from: 'wisdom', div: 10 },
+	{ stat: 'mpParry', from: 'wisdom', div: 10 },
+	{ stat: 'apReduction', from: 'wisdom', div: 10 },
+	{ stat: 'mpReduction', from: 'wisdom', div: 10 },
+	{ stat: 'prospecting', from: 'chance', div: 10 },
+	{ stat: 'pods', from: 'strength', mul: 5 },
+	{ stat: 'initiative', from: 'strength', mul: 1 },
+	{ stat: 'initiative', from: 'intelligence', mul: 1 },
+	{ stat: 'initiative', from: 'chance', mul: 1 },
+	{ stat: 'initiative', from: 'agility', mul: 1 }
+];
+
+/** What the characteristics of `total` add (to add once, after items and set bonuses). */
+export function derivedStats(total: StatVec): StatVec {
+	const out: StatVec = {};
+	for (const d of DERIVED_STATS) {
+		const v = total[d.from] ?? 0;
+		const add = d.div ? Math.floor(v / d.div) : v * (d.mul ?? 1);
+		if (add) out[d.stat] = (out[d.stat] ?? 0) + add;
+	}
+	return out;
+}
 
 /** Characteristic points available: 5 per level after level 1. */
 export function statPoints(level: number): number {

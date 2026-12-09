@@ -78,7 +78,10 @@ Every item, and every legal Dracorune variant of it, is a 0/1 variable (0..2 for
 are not part of a set, since you can wear two of them). Set bonuses use one binary per
 "k items of this set worn" (Dofus set bonuses are per threshold, not cumulative). Each stat is
 a linear sum of these, plus the naked character, scrolls and characteristic points (bought in
-1/2/3/4-point tiers). Item conditions are big-M constraints that only apply when the item is
+1/2/3/4-point tiers), plus what characteristics add: Tacle and Fuite +1 per 10 Agilité, Esquive
+and Retrait PA/PM +1 per 10 Sagesse, Prospection +1 per 10 Chance (floors modelled exactly with
+one integer each), Pods +5 per Force, Initiative +1 per Force/Intelligence/Chance/Agilité
+(totals checked against DofusBook). Item conditions are big-M constraints that only apply when the item is
 worn. "Bonus de panoplies < 2" counts n − 1 per set worn with n ≥ 2 items, so a trophy with it
 allows at most one set of 2 items. Spell damage per hit is `base × (100 + carac + puissance) / 100 + dommages + dommages
 élément (+ dommages critiques)`, which is linear in item stats. Crit chance multiplies damage,

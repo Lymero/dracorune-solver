@@ -137,6 +137,9 @@ function startFor(
 		const n = build.variants.filter((v) => v.exo && v.exo.stat === offer.stat && v.exo.value === offer.value).length;
 		start.set(name, Math.min(offer.count, n));
 	}
+	// floor(characteristic / 10) helpers
+	for (const { name, from, div } of model.derivedVars)
+		start.set(name, Math.floor((build.evaluation.total[from] ?? 0) / div));
 	// characteristic points, cheapest tiers first
 	const byChar = new Map<Characteristic, string[]>();
 	for (const { name, char } of model.allocVars) {

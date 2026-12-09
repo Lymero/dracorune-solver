@@ -13,7 +13,7 @@
  * distance/mêlée) are linearized around the previous solution (first-order Taylor), which the
  * orchestrator iterates; final builds are always re-evaluated with the exact formula.
  */
-import { COST_TIERS, nakedStats, statPoints, valueForPoints } from './character';
+import { COST_TIERS, DERIVED_STATS, nakedStats, statPoints, valueForPoints } from './character';
 import { exoEligible, normalizeExos, type ExoOffer } from './exo';
 import { comboLinear, type LinearExpr } from './damage';
 import { LpBuilder, type Term } from './lp';
@@ -61,6 +61,8 @@ export interface BuiltModel {
 	objectiveConstant: number;
 	/** Exo kinds in the model, with the integer variable counting how many are used. */
 	exoVars: Array<{ name: string; offer: ExoOffer }>;
+	/** floor(characteristic / div) integer variables (Tacle from Agilité, …). */
+	derivedVars: Array<{ name: string; from: Characteristic; div: number }>;
 }
 
 const statVar = (k: StatKey) => `s_${k}`;
@@ -116,6 +118,12 @@ function statBounds(prep: Prepared, query: SolveQuery, stats: StatKey[]) {
 		}
 		ub[k] = hi;
 		lb[k] = lo;
+	}
+	for (const d of DERIVED_STATS) {
+		if (ub[d.stat] === undefined || ub[d.from] === undefined) continue;
+		const f = d.div ? 1 / d.div : (d.mul ?? 1);
+		ub[d.stat]! += Math.max(0, Math.ceil(ub[d.from]! * f));
+		lb[d.stat]! += Math.min(0, Math.floor((lb[d.from] ?? 0) * f));
 	}
 	return { ub, lb };
 }
@@ -254,6 +262,24 @@ export function buildModel(prep: Prepared, query: SolveQuery, opts: ModelOptions
 		}
 		for (const idx of members.values()) for (const i of idx) count.push([-1, `x${i}`]);
 		lp.addConstraint(count, '=', 0, 'set');
+	}
+
+	// --- what characteristics add (Tacle from Agilité, …). Floors are exact: q = floor(c / 10)
+	// with c - 9 <= 10 q <= c.
+	const derivedVars: BuiltModel['derivedVars'] = [];
+	for (const d of DERIVED_STATS) {
+		if (!statSet.has(d.stat) || !statSet.has(d.from)) continue;
+		if (d.div) {
+			let q = derivedVars.find((v) => v.from === d.from && v.div === d.div)?.name;
+			if (!q) {
+				q = `dq_${d.from}_${d.div}`;
+				lp.addVar(q, 'integer', -Infinity, Infinity);
+				lp.addConstraint([[d.div, q], [-1, statVar(d.from)]], '<=', 0, 'der');
+				lp.addConstraint([[d.div, q], [-1, statVar(d.from)]], '>=', -(d.div - 1), 'der');
+				derivedVars.push({ name: q, from: d.from, div: d.div });
+			}
+			statTerms.get(d.stat)!.push([-1, q]);
+		} else statTerms.get(d.stat)!.push([-(d.mul ?? 1), statVar(d.from)]);
 	}
 
 	// --- stat definitions
@@ -478,6 +504,7 @@ export function buildModel(prep: Prepared, query: SolveQuery, opts: ModelOptions
 		penaltyVars,
 		setVars,
 		condVars,
+		derivedVars,
 		damageExpr,
 		objectiveConstant: lp.objectiveConstant,
 		exoVars

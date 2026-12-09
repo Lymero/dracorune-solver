@@ -132,6 +132,18 @@ describe('solver vs brute force', () => {
 		expect(res.builds[0].score).toBeCloseTo(bf.best, 6);
 	});
 
+	it('counts what characteristics add (Tacle per 10 Agilité, floored) like the evaluation', async () => {
+		const q = baseQuery({
+			weights: { lock: 1, prospecting: 0.5, airDamage: 0.1 },
+			targets: [{ stat: 'ap', op: '>=', value: 9 }]
+		});
+		const res = await solveQuery(fixtureData, q, getHighs);
+		const bf = bruteForce(q);
+		const total = res.builds[0].evaluation.total;
+		expect(total.lock).toBe(Math.floor((total.agility ?? 0) / 10));
+		expect(res.builds[0].score).toBeCloseTo(bf.best, 6);
+	});
+
 	it('same without Dracorunes', async () => {
 		const q = baseQuery({
 			allowDracorunes: false,

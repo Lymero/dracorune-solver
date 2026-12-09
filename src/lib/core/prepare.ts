@@ -2,6 +2,7 @@
  * Candidate generation: filters items, resolves rolls, expands Dracorune variants and removes
  * variants that can never be part of an optimal build (safe dominance pruning).
  */
+import { DERIVED_STATS } from './character';
 import { parseCriteria, setBonusLimit, toStatDnf, type StatAtom } from './conditions';
 import { comboDamageStats, comboLinear, critLevels, type Combo, type CritLevel } from './damage';
 import { dracoruneVariants, type VariantFilter } from './dracorune';
@@ -83,6 +84,11 @@ export function computeDirections(
 				else if (a.stat === 'ap' || a.stat === 'mp') mergeDir(dirs, a.stat, a.op === '<' ? -1 : 0);
 			}
 	}
+	// Tacle comes partly from Agilité, etc.: a characteristic matters when what it adds does.
+	for (const d of DERIVED_STATS) {
+		const dir = dirs.get(d.stat);
+		if (dir !== undefined) mergeDir(dirs, d.from, dir);
+	}
 	return dirs;
 }
 
@@ -99,7 +105,13 @@ export function dominanceSpec(
 ): DominanceSpec {
 	const objectives: StatVec[] = [];
 	const dw = query.damageWeight ?? 1;
-	const weights = Object.entries(query.weights).filter(([, w]) => w);
+	// a weight on Tacle is also a weight on Agilité (1/10), etc.
+	const expanded: StatVec = { ...query.weights };
+	for (const d of DERIVED_STATS) {
+		const w = query.weights[d.stat];
+		if (w) expanded[d.from] = (expanded[d.from] ?? 0) + w * (d.div ? 1 / d.div : (d.mul ?? 1));
+	}
+	const weights = Object.entries(expanded).filter(([, w]) => w);
 	if (combo && dw) {
 		for (const l of levels) {
 			const coef: StatVec = {};

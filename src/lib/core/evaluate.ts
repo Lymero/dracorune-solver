@@ -2,6 +2,7 @@
 import {
 	allocationStats,
 	allocationTotalCost,
+	derivedStats,
 	nakedStats,
 	statPoints,
 	type CharacterBase
@@ -65,6 +66,7 @@ export function evaluateBuild(
 		addInto(total, bonus);
 		setCounts.push({ set, count: ids.size, bonus });
 	}
+	addInto(total, derivedStats(total));
 
 	const ctx = { level: character.level, breedId: character.breedId };
 	const unmet: number[] = [];
