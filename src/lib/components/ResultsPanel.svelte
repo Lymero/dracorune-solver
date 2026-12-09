@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { SolveResult } from '#lib/core/solve.ts';
+	import { dofusbookUrl } from '#lib/dofusbook.ts';
 	import { t } from '#lib/i18n/index.ts';
 	import BuildView from './BuildView.svelte';
 
@@ -12,7 +13,8 @@
 		stopped,
 		error,
 		onStop,
-		onExport
+		onExport,
+		level
 	}: {
 		/** Final result, or the best build so far while solving. */
 		result: SolveResult | null;
@@ -25,6 +27,8 @@
 		error: string;
 		onStop: () => void;
 		onExport: (buildIndex: number) => Promise<void>;
+		/** Character level, for the DofusBook import. */
+		level: number;
 	} = $props();
 
 	let active = $state(0);
@@ -99,6 +103,9 @@
 		{#if result.builds[active]}
 			{#if !solving}
 				<div class="export">
+					<a class="button primary" href={dofusbookUrl(result.builds[active].variants, level)} target="_blank" rel="noopener noreferrer"
+						>{t.openDofusbook}</a
+					>
 					<button type="button" onclick={exportBuild}>{exported ? t.exportCopied : t.exportDofusbook}</button>
 					<small class="muted">{t.exportHelp}</small>
 				</div>
@@ -191,6 +198,18 @@
 		align-items: center;
 		flex-wrap: wrap;
 		margin: 0.5rem 0 0.75rem;
+	}
+	.button.primary {
+		display: inline-block;
+		background: var(--accent);
+		color: #1b1300;
+		border-radius: 6px;
+		font-weight: 700;
+		padding: 6px 14px;
+		text-decoration: none;
+	}
+	.button.primary:hover {
+		filter: brightness(1.1);
 	}
 	.muted {
 		color: var(--muted);

@@ -385,6 +385,7 @@
 			error={solveError}
 			onStop={stop}
 			onExport={exportBuild}
+			level={query.character.level}
 		/>
 	</main>
 {/if}
