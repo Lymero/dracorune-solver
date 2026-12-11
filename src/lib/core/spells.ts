@@ -15,6 +15,7 @@ export interface SpellData {
 	name: I18nText;
 	breedId: number;
 	grades: SpellGrade[];
+	weapon?: boolean;
 }
 
 /** Highest grade usable at `level`, flattened into a Spell. */
@@ -22,7 +23,7 @@ export function spellAtLevel(s: SpellData, level: number): Spell | undefined {
 	const usable = s.grades.filter((g) => g.level <= level && g.normal.length > 0);
 	const g = usable[usable.length - 1];
 	if (!g) return undefined;
-	return { id: s.id, name: s.name, breedId: s.breedId, ...g };
+	return { id: s.id, name: s.name, breedId: s.breedId, ...g, ...(s.weapon ? { weapon: true } : {}) };
 }
 
 export function spellsForBreed(all: SpellData[], breedId: number, level: number): SpellData[] {

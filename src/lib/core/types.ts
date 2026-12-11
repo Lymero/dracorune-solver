@@ -84,6 +84,8 @@ export interface Spell {
 	critChance: number; // base crit probability (%), 0 = cannot crit
 	normal: SpellDamageLine[];
 	critical: SpellDamageLine[];
+	/** A weapon hit: Puissance (armes) adds to Puissance, % dommages d'armes replaces % dommages sorts. */
+	weapon?: boolean;
 }
 
 export interface Breed {

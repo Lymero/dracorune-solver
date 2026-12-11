@@ -41,15 +41,16 @@ export function lineHit(
 	base: number,
 	stats: StatVec,
 	crit: boolean,
-	opts: DamageOptions
+	opts: DamageOptions,
+	weapon = false
 ): number {
 	const carac = g(stats, ELEMENT_STAT[line.element]);
-	const scale = Math.max(0, 100 + carac + g(stats, 'power'));
+	const scale = Math.max(0, 100 + carac + g(stats, 'power') + (weapon ? g(stats, 'weaponPower') : 0));
 	const flat =
 		g(stats, 'damage') + g(stats, ELEMENT_DAMAGE[line.element]) + (crit ? g(stats, 'critDamage') : 0);
 	let hit = Math.floor((base * scale) / 100 + flat + 1e-9);
 	hit = Math.max(0, hit);
-	hit = Math.floor((hit * Math.max(0, 100 + g(stats, 'spellDmgPct'))) / 100 + 1e-9);
+	hit = Math.floor((hit * Math.max(0, 100 + g(stats, weapon ? 'weaponDmgPct' : 'spellDmgPct'))) / 100 + 1e-9);
 	const rangePct = opts.range === 'melee' ? g(stats, 'meleeDmgPct') : g(stats, 'rangedDmgPct');
 	hit = Math.floor((hit * Math.max(0, 100 + rangePct)) / 100 + 1e-9);
 	return hit;
@@ -59,15 +60,16 @@ function linesRange(
 	lines: SpellDamageLine[],
 	stats: StatVec,
 	crit: boolean,
-	opts: DamageOptions
+	opts: DamageOptions,
+	weapon = false
 ): HitRange {
 	let min = 0;
 	let max = 0;
 	for (const l of lines) {
 		const lo = Math.min(l.min, l.max);
 		const hi = Math.max(l.min, l.max);
-		min += lineHit(l, lo, stats, crit, opts);
-		max += lineHit(l, hi, stats, crit, opts);
+		min += lineHit(l, lo, stats, crit, opts, weapon);
+		max += lineHit(l, hi, stats, crit, opts, weapon);
 	}
 	return { min, max, avg: (min + max) / 2 };
 }
@@ -78,9 +80,9 @@ export function critChance(spell: Spell, stats: StatVec): number {
 }
 
 export function spellDamage(spell: Spell, stats: StatVec, opts: DamageOptions): SpellDamageResult {
-	const normal = linesRange(spell.normal, stats, false, opts);
+	const normal = linesRange(spell.normal, stats, false, opts, spell.weapon);
 	const critical = spell.critical.length
-		? linesRange(spell.critical, stats, true, opts)
+		? linesRange(spell.critical, stats, true, opts, spell.weapon)
 		: { ...normal };
 	const c = critChance(spell, stats);
 	return { normal, critical, critChance: c, expected: (1 - c) * normal.avg + c * critical.avg };
@@ -96,12 +98,13 @@ function addCoef(e: LinearExpr, k: StatKey, v: number) {
 	e.coef[k] = (e.coef[k] ?? 0) + v;
 }
 
-function linesLinear(lines: SpellDamageLine[], crit: boolean, weight: number, e: LinearExpr) {
+function linesLinear(lines: SpellDamageLine[], crit: boolean, weight: number, e: LinearExpr, weapon = false) {
 	for (const l of lines) {
 		const avg = (l.min + l.max) / 2;
 		e.constant += weight * avg;
 		addCoef(e, ELEMENT_STAT[l.element], (weight * avg) / 100);
 		addCoef(e, 'power', (weight * avg) / 100);
+		if (weapon) addCoef(e, 'weaponPower', (weight * avg) / 100);
 		addCoef(e, 'damage', weight);
 		addCoef(e, ELEMENT_DAMAGE[l.element], weight);
 		if (crit) addCoef(e, 'critDamage', weight);
@@ -116,8 +119,8 @@ function linesLinear(lines: SpellDamageLine[], crit: boolean, weight: number, e:
 export function expectedDamageLinear(spell: Spell, c: number): LinearExpr {
 	const e: LinearExpr = { constant: 0, coef: {} };
 	const crit = spell.critical.length ? c : 0;
-	linesLinear(spell.normal, false, 1 - crit, e);
-	if (crit > 0) linesLinear(spell.critical, true, crit, e);
+	linesLinear(spell.normal, false, 1 - crit, e, spell.weapon);
+	if (crit > 0) linesLinear(spell.critical, true, crit, e, spell.weapon);
 	return e;
 }
 
@@ -129,7 +132,8 @@ export function evalLinear(e: LinearExpr, stats: StatVec): number {
 
 /** Stats that influence a spell's damage. */
 export function damageStats(spell: Spell, range: RangeKind): StatKey[] {
-	const set = new Set<StatKey>(['power', 'damage', 'spellDmgPct']);
+	const set = new Set<StatKey>(['power', 'damage', spell.weapon ? 'weaponDmgPct' : 'spellDmgPct']);
+	if (spell.weapon) set.add('weaponPower');
 	set.add(range === 'melee' ? 'meleeDmgPct' : 'rangedDmgPct');
 	for (const l of [...spell.normal, ...spell.critical]) {
 		set.add(ELEMENT_STAT[l.element]);

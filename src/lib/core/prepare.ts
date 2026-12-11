@@ -132,6 +132,7 @@ export function dominanceSpec(
 	const dims = computeDirections(noObjective, undefined, targets, apMpConditions);
 	if (combo && dw) {
 		mergeDir(dims, 'spellDmgPct', 1);
+		if (combo.some(({ spell }) => spell.weapon)) mergeDir(dims, 'weaponDmgPct', 1);
 		mergeDir(dims, query.range === 'melee' ? 'meleeDmgPct' : 'rangedDmgPct', 1);
 	}
 	if (levels.some((l) => (l.critMin ?? 0) > 0)) mergeDir(dims, 'crit', 1);
