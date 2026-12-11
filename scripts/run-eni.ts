@@ -27,7 +27,7 @@ const q = sanitizeQuery({
 	character: { level: 200, breedId: 7, scrolls: true, allocation: {}, autoAllocate: true },
 	targets: [
 		{ stat: 'ap', op: '>=', value: 12 },
-		{ stat: 'mp', op: '>=', value: 6 },
+		{ stat: 'mp', op: '>=', value: Number(process.env.MP ?? 6) },
 		{ stat: 'range', op: '>=', value: Number(process.env.RANGE ?? 5) },
 		...(process.env.VIT ? [{ stat: 'vitality' as const, op: '>=' as const, value: Number(process.env.VIT) }] : [])
 	],
@@ -48,6 +48,7 @@ const q = sanitizeQuery({
 		{ stat: 'mp', value: 1, count: 1 }
 	],
 	alternatives: 0,
+	critStep: process.env.CRITSTEP ? Number(process.env.CRITSTEP) : undefined,
 	timeLimit: time
 });
 const runner = localRunner(() => highsLoader() as unknown as Promise<HighsInstance>);

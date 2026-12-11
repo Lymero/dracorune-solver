@@ -217,7 +217,9 @@ export function critLevels(
 	combo: Combo | undefined,
 	mode: 'expected' | 'normal' | 'critical',
 	/** Critique the targets already require (levels below it are pointless). */
-	floor = 0
+	floor = 0,
+	/** Finer search: also try every `step` % of crit chance per spell, and up to `max` levels. */
+	fine?: { step: number; max: number }
 ): CritLevel[] {
 	const critting = (combo ?? []).filter(({ spell }) => canCrit(spell));
 	if (!critting.length) return [{ critMin: 0 }];
@@ -225,16 +227,17 @@ export function critLevels(
 	if (mode === 'normal') return [{ critMin: 0, fixed: 0 }];
 	const mins = new Set<number>([0]);
 	for (const { spell } of critting)
-		for (const c of [0.25, 0.5, 0.75, 1]) {
+		for (const c of fine ? Array.from({ length: Math.floor(100 / fine.step) }, (_, i) => ((i + 1) * fine.step) / 100) : [0.25, 0.5, 0.75, 1]) {
 			const m = Math.ceil(c * 100 - spell.critChance - 1e-9);
 			if (m > 0) mins.add(m);
 		}
 	let list = [...mins].filter((m) => m === 0 || m > floor).sort((a, b) => a - b);
 	// all spells already crit every time at the floor: one level is enough
 	if (critting.every(({ spell }) => spell.critChance + floor >= 100)) list = [0];
-	if (list.length > 6) {
+	const cap = fine?.max ?? 6;
+	if (list.length > cap) {
 		const last = list.length - 1;
-		list = [...new Set([0, 1, 2, 3, 4, 5].map((i) => list[Math.round((i * last) / 5)]))];
+		list = [...new Set(Array.from({ length: cap }, (_, i) => list[Math.round((i * last) / (cap - 1))]))];
 	}
 	return list.map((critMin) => (critMin === 0 && floor > 0 ? { critMin, assumed: floor } : { critMin }));
 }

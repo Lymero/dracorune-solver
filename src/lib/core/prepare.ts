@@ -342,7 +342,7 @@ export function prepare(data: GameData, query: SolveQuery): Prepared {
 	}
 	// Critique a target already requires: crit chances are estimated from at least that.
 	const critFloor = Math.max(0, ...targets.filter((t) => t.stat === 'crit' && t.op !== '<=').map((t) => t.value));
-	const levels = critLevels(combo, query.critMode, critFloor);
+	const levels = critLevels(combo, query.critMode, critFloor, query.critStep ? { step: query.critStep, max: 40 } : undefined);
 	const kept = pruneDominated(all, dominanceSpec(query, combo, targets, levels, base.map((b) => b.dnf)), locked);
 	const sets = new Map(data.sets.map((s) => [s.id, s]));
 	return {
